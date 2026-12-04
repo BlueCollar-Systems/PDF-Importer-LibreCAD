@@ -51,7 +51,10 @@ from ..ink_color import (
     PAINT_RULE_FIXED_BLACK_WHITE,
     PAINT_RULE_FILL_BACKED_TEXT,
     delivered_ink,
+    dxf_stores_true_color,
     is_remapped_near_black,
+    nearest_fixed_aci,
+    pre_r2004_aci,
     rgb8,
     source_paint_rgb8,
     text_ink_rgb8,
@@ -4916,6 +4919,10 @@ def _export_to_dxf_impl(
     is_r12 = dxf_ver == "R12"
     reset_text_styles()
     doc = ezdxf.new(dxf_ver)
+    # R12 and R2000 store no true colour. R2000 colours are written as ACI;
+    # R12 keeps its own colour rules.
+    no_true_color = not dxf_stores_true_color(doc.dxfversion)
+    aci_colors = _writes_aci_colors(doc)
     doc.units = MM
     doc.header["$INSUNITS"] = 4
     doc.set_raster_variables(frame=0, quality=1, units="mm")
@@ -5151,10 +5158,13 @@ def _export_to_dxf_impl(
                 _apply_r12_color(attribs, stroke_rgb)
                 _apply_r12_color(fill_attribs, fill_rgb)
             else:
-                _apply_color(attribs, stroke_rgb)
-                if fill_rgb is not None:
+                _apply_color(attribs, stroke_rgb, aci=aci_colors)
+                if fill_rgb is not None and aci_colors:
+                    fill_attribs["color"] = pre_r2004_aci(*source_paint_rgb8(*rgb8(fill_rgb)))
+                elif fill_rgb is not None:
                     fill_attribs["true_color"] = rgb2int(source_paint_rgb8(*rgb8(fill_rgb)))
-                if (source_stroke_rgb is not None and source_fill_rgb is not None
+                if (not aci_colors
+                        and source_stroke_rgb is not None and source_fill_rgb is not None
                         and rgb8(source_stroke_rgb) == (255, 255, 255)
                         and rgb8(source_fill_rgb) == (255, 255, 255)):
                     # A source white-filled and white-stroked annotation box
@@ -5171,7 +5181,7 @@ def _export_to_dxf_impl(
                 source_dash_expectations.append(expected)
                 _note_ink_remap(ink_remaps, page.page_data.page_number, "strokes", source_stroke_rgb)
                 _note_paint_encoding(ink_remaps, page.page_data.page_number, "strokes",
-                                     source_stroke_rgb, is_r12=is_r12, text=True)
+                                     source_stroke_rgb, no_true_color=no_true_color, text=True)
                 for point in primitive.points:
                     _track_xy(float(point[0]), float(point[1])+dy)
                 entity_count += 1
@@ -5256,7 +5266,7 @@ def _export_to_dxf_impl(
                     continue
                 entity_count += len(fills)
                 if fills:
-                    _note_paint_encoding(ink_remaps, page.page_data.page_number, "fills", source_fill_rgb, is_r12=is_r12)
+                    _note_paint_encoding(ink_remaps, page.page_data.page_number, "fills", source_fill_rgb, no_true_color=no_true_color)
                 for contour in contours:
                     for px, py in contour:
                         _track_xy(float(px), float(py))
@@ -5334,7 +5344,7 @@ def _export_to_dxf_impl(
                     entity_count += len(fills)
                     for member in even_odd_members:
                         _note_paint_encoding(ink_remaps, page.page_data.page_number, "fills",
-                                             member.fill_color, is_r12=is_r12)
+                                             member.fill_color, no_true_color=no_true_color)
                 fill_rgb = None
             if (
                 fill_rgb is not None
@@ -5353,7 +5363,7 @@ def _export_to_dxf_impl(
                         f"filled source primitive {primitive.id} produced no fill entities"
                     )
                 entity_count += len(fills)
-                _note_paint_encoding(ink_remaps, page.page_data.page_number, "fills", source_fill_rgb, is_r12=is_r12)
+                _note_paint_encoding(ink_remaps, page.page_data.page_number, "fills", source_fill_rgb, no_true_color=no_true_color)
 
             # A PDF fill-only path has no stroke.  Do not manufacture an
             # outline in the fill color after its exact fill has been emitted.
@@ -5415,7 +5425,7 @@ def _export_to_dxf_impl(
             if entity_count > stroke_entity_start:
                 _note_ink_remap(ink_remaps, page.page_data.page_number, "strokes", source_stroke_rgb)
                 _note_paint_encoding(ink_remaps, page.page_data.page_number, "strokes",
-                                     source_stroke_rgb, is_r12=is_r12, text=True)
+                                     source_stroke_rgb, no_true_color=no_true_color, text=True)
 
         record_primitive_entities(primitive_entity_start, previous_primitive_key, previous_primitive_id)
 
@@ -5438,7 +5448,9 @@ def _export_to_dxf_impl(
                 text_cfg._source_text_fill_receipts = fill_only_text_receipts(
                     paint_page, page.page_data.text_items, source_pdf_sha256)
                 source_fill_receipts_present |= bool(text_cfg._source_text_fill_receipts)
-                if not is_r12 and int(page.page_data.page_number) not in compositing_pages:
+                # The (1, 1, 1) fixed-ink receipt is a true colour: R12 and
+                # R2000 keep ordinary adaptive text ink instead.
+                if not no_true_color and int(page.page_data.page_number) not in compositing_pages:
                     fill_backed_text = fill_backed_text_receipts(
                         paint_page, page.page_data.text_items, source_pdf_sha256,
                         check_cancel=lambda: check_cancel(cancel_requested, "source text background proof"))
@@ -5646,7 +5658,7 @@ def _export_to_dxf_impl(
                         )
                     _note_paint_encoding(ink_remaps, page.page_data.page_number,
                                          "text_items", getattr(text, "color", None),
-                                         is_r12=is_r12, text=True)
+                                         no_true_color=no_true_color, text=True)
                 if delivery.source_id in original_control_anchors:
                     text_deliveries[-1].update(
                         source_text=text.text,
@@ -6381,15 +6393,7 @@ def _rgb_bytes(rgb) -> Tuple[int, int, int]:
 def _nearest_r12_aci(rgb) -> int:
     """Return a fixed ACI approximation without color-7 background inversion."""
 
-    target = _rgb_bytes(rgb)
-    candidates = list(range(1, 7)) + list(range(8, 256))
-    return min(
-        candidates,
-        key=lambda index: sum(
-            (int(left) - int(right)) ** 2
-            for left, right in zip(aci2rgb(index), target, strict=True)
-        ),
-    )
+    return nearest_fixed_aci(*_rgb_bytes(rgb))
 
 
 def _apply_r12_color(attribs: dict, rgb) -> None:
@@ -6527,7 +6531,8 @@ def _add_compound_filled_paths(
     attribs = dict(attribs)
     if not is_r12:
         parent_rgb = source_paint_rgb8(*_rgb_bytes(fill_rgb))
-        attribs["true_color"] = rgb2int(parent_rgb)
+        if dxf_stores_true_color(msp.doc.dxfversion):
+            attribs["true_color"] = rgb2int(parent_rgb)
         attribs["color"] = _nearest_r12_aci(fill_rgb)
     solids = []
     for exterior, holes in _compound_clip_regions(visible):
@@ -6578,7 +6583,8 @@ def _add_filled_path(
         parent_rgb = source_paint_rgb8(*_rgb_bytes(fill_rgb))
         hatch.set_solid_fill(
             color=_nearest_r12_aci(fill_rgb),
-            rgb=RGB(*parent_rgb),
+            # R2000 keeps no true colour; its ACI above is the fill colour.
+            rgb=RGB(*parent_rgb) if dxf_stores_true_color(msp.doc.dxfversion) else None,
             style=0,
         )
         hatch.paths.add_polyline_path(cleaned, is_closed=True, flags=1)
@@ -6662,11 +6668,24 @@ def _is_redundant_white_page_fill(
                for a, b in zip(points, points[1:] + points[:1], strict=True))
 
 
+def _writes_aci_colors(doc: ezdxf.EzDxf) -> bool:
+    """True for R2000: the file stores no true colour, so colours go in as ACI.
+
+    A true colour set on an R2000 entity is dropped on save, so its colour was
+    lost and a saved glyph block no longer matched its delivery proof. R12
+    stores no true colour either; it keeps its own colour rules
+    (``_apply_r12_color``), which this does not change.
+    """
+    return doc.dxfversion != "AC1009" and not dxf_stores_true_color(doc.dxfversion)
+
+
 def _ensure_layer(doc: ezdxf.EzDxf, name: str, rgb) -> None:
     if doc.layers.has_entry(name):
         return
     kwargs = {}
-    if rgb is not None:
+    if rgb is not None and _writes_aci_colors(doc):
+        kwargs["color"] = pre_r2004_aci(*rgb8(rgb))
+    elif rgb is not None:
         kwargs["true_color"] = rgb2int(
             tuple(int(max(0, min(255, round(float(c) * 255)))) for c in rgb)
         )
@@ -6695,9 +6714,12 @@ def _note_ink_remap(remaps: dict, page_number, kind: str, source_rgb) -> None:
 
 
 def _note_paint_encoding(remaps: dict, page_number, kind: str, source_rgb,
-                         *, is_r12: bool, text: bool = False) -> None:
-    """Report the one-step true-color host approximation, never as exact RGB."""
-    if is_r12 or source_rgb is None:
+                         *, no_true_color: bool, text: bool = False) -> None:
+    """Report the one-step true-color host approximation, never as exact RGB.
+
+    An R12 or R2000 file stores no true colour, so nothing is encoded that way.
+    """
+    if no_true_color or source_rgb is None:
         return
     source = rgb8(source_rgb)
     delivered = text_ink_rgb8(*source) if text else source_paint_rgb8(*source)
@@ -6725,7 +6747,7 @@ def _ink_remap_records(remaps: dict) -> List[Dict[str, Any]]:
     ]
 
 
-def _apply_color(attribs: dict, rgb) -> None:
+def _apply_color(attribs: dict, rgb, *, aci: bool = False) -> None:
     if rgb is None:
         return
     r, g, b = rgb8(rgb)
@@ -6733,6 +6755,10 @@ def _apply_color(attribs: dict, rgb) -> None:
     # exact black: LibreCAD swaps only exact black to its foreground colour,
     # so anything else that dark is close to invisible on a black background.
     r, g, b = text_ink_rgb8(r, g, b)
+    if aci:
+        # R2000 keeps no true colour: exact black is the adaptive ACI 7.
+        attribs["color"] = pre_r2004_aci(r, g, b)
+        return
     attribs["true_color"] = rgb2int((r, g, b))
 
 
