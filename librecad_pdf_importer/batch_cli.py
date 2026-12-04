@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import sys
 
-from .cli import _print_stderr
+from .cli import _print_stderr, _safe_print
 from .exporters.dxf_exporter import (
     DxfExportOptions,
     degraded_text_item_lines,
@@ -37,9 +37,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Text rendering (orthogonal to --mode)",
     )
     p.add_argument("--pages", default="all", help="Page spec (default: all)")
-    p.add_argument("--dxf-version", default="R2018",
+    p.add_argument("--dxf-version", default="R2010",
                    choices=["R12", "R2000", "R2004", "R2007", "R2010", "R2013", "R2018"],
-                   help="Target DXF version")
+                   help="Target DXF version (default: R2010)")
     p.add_argument("--page-arrangement", default="spread",
                    choices=["spread", "compact", "touch", "overlay"],
                    help="Multi-page placement mode (default: spread = 20%% gap)")
@@ -181,7 +181,7 @@ def main() -> int:
             if run is not None:
                 run.close()
 
-    print(
+    _safe_print(
         json.dumps(
             {k: v for k, v in aggregate.items() if k != "results"},
             indent=2,
@@ -195,7 +195,7 @@ def main() -> int:
         out.write_text(
             json.dumps(aggregate, indent=2, allow_nan=False), encoding="utf-8"
         )
-        print(f"Wrote report: {out}")
+        _safe_print(f"Wrote report: {out}")
 
     # A DEGRADED sheet is uncertified exactly as a FAIL sheet is: scripts that spot
     # uncertified sheets by a non-zero exit code keep working.
