@@ -46,10 +46,13 @@ def test_actual_host_core_matches_canonical_manifest_plus_exact_reviewed_variant
                      if name not in {checker.SELF_NAME, "repo_context_builder_core.py"}}
     assert checker.build_manifest(host, core, manifest) == expected_core
     assert "FC" not in checker.KNOWN_DIVERGENCES
+    # LibreCAD opens PDFs with the canonical loader (owner-password-only
+    # PDFs are not refused there either).
+    assert "fitz_loader.py" not in checker.KNOWN_DIVERGENCES["LC"]
     assert checker.KNOWN_DIVERGENCES["LC"]["import_report.py"] == (
-        "2b573416954fea578535c9a820bc9cc873bed2ce11bf7de926575db1cfa950f0")
+        "960b96279db4e76592a1b605038b058863e52c007fd0557431a538e41ca1d15c")
     assert checker.KNOWN_DIVERGENCES["BL"]["import_report.py"] == (
-        "90c0c0b5d109131befc4e97eb52db9ca6615f834e8d0d0d10fbe733b6d34c9d1")
+        "9cef2dccacba853d683baa0e9d091e9b30f4a8b1d98d36d50f0cdcd1237b792e")
 
 
 def report_fixture(tmp_path, monkeypatch):

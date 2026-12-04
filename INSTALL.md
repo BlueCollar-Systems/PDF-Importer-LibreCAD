@@ -42,9 +42,16 @@ the `pdf2dxf` summary, with the number to put in `Scale` (or `--scale`) for a
 real-size drawing. When sheets differ in scale, that line names each scale
 with its pages instead, so each group can be converted with its own Scale.
 
-**Bad-PDF gate:** LibreCAD converter refuses encrypted/non-PDF/truncated files at open
-(**fail closed**). SketchUp shows the same messages but may proceed on rare gate errors
-(**fail open**).
+**Bad-PDF gate:** LibreCAD converter refuses empty, non-PDF and password-locked files at
+open (**fail closed**). For a PDF that needs a password to open, the message says: open it
+in a PDF reader, save an unlocked copy, then import that copy. A PDF with only an owner
+(permissions) password opens without one, so it converts normally.
+A damaged or cut-off (truncated) PDF is **not** refused when PyMuPDF can repair it: it
+converts, and the GUI log and Done box, `lcpdf-import` and the batch tool warn that parts of
+the drawing may be missing. The import report records `pdf_repaired` and `pdf_repair_note`
+(under `extra` for a single run, at the top level for a resumable run) and counts it in the
+warnings. Check the result against the PDF, or re-save the PDF from the program that made it.
+SketchUp shows the same messages but may proceed on rare gate errors (**fail open**).
 
 ### Option 0b: Standalone installer — when published
 When `LibreCAD-PDF-Importer-Setup_vX.Y.Z.exe` appears on Releases, double-click it

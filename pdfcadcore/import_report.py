@@ -435,6 +435,21 @@ def build_pdf_interactive_note(doc: Any) -> Dict[str, Any]:
     }
 
 
+def build_pdf_repair_note(doc: Any) -> Dict[str, Any]:
+    """Warn when MuPDF had to repair a damaged or cut-off PDF to open it.
+
+    A repaired file is imported (many are complete), but the report says so
+    and counts it as a warning, because part of the drawing may be missing.
+    """
+
+    from .fitz_loader import damaged_pdf_warning
+
+    warning = damaged_pdf_warning(doc)
+    if not warning:
+        return {}
+    return {"pdf_repaired": True, "pdf_repair_note": warning}
+
+
 def build_report_meta(
     *,
     host_app: str,
@@ -491,6 +506,7 @@ def _pdf_audit_extras(pdf_path: str) -> Dict[str, Any]:
     merged: Dict[str, Any] = {}
     try:
         doc = safe_open(path)
+        merged.update(build_pdf_repair_note(doc))
         merged.update(build_font_embedding_hints(doc))
         merged.update(build_pdf_interactive_note(doc))
     except Exception:
@@ -788,6 +804,10 @@ def build_human_summary(report: ImportReport | Dict[str, Any]) -> str:
     quality = str(diagnostics.get("quality_level") or "").strip()
     if quality:
         parts.append("Visual fidelity has not been measured by a rendered comparison")
+
+    repair_note = str(extra.get("pdf_repair_note") or "").strip()
+    if repair_note:
+        parts.append(repair_note.rstrip("."))
 
     if warnings:
         parts.append(
@@ -1284,6 +1304,10 @@ def build_import_report(
         extra_block.setdefault("text_glyph_estimate", int(text_glyph_estimate))
     if pdf_path:
         extra_block.update(_pdf_audit_extras(pdf_path))
+    if extra_block.get("pdf_repaired") is True:
+        # MuPDF rebuilt a damaged PDF to read it: the import went ahead, but
+        # part of the drawing may be missing, so it is one more warning.
+        warnings = int(warnings or 0) + 1
 
     extra_block.setdefault(
         "diagnostics",
@@ -1378,6 +1402,7 @@ __all__ = [
     "build_font_embedding_hints",
     "build_human_summary",
     "build_pdf_interactive_note",
+    "build_pdf_repair_note",
     "build_performance_hint",
     "build_scale_crosscheck",
     "build_model_3d_extra",

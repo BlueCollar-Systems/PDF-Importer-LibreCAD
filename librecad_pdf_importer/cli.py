@@ -18,6 +18,7 @@ from .exporters.dxf_exporter import (
     searchable_text_warning_line,
     summarize_text_delivery,
 )
+from .core.document import pdf_repair_warning_line
 from .importer import (
     apply_uniform_scale,
     failure_import_report_path,
@@ -330,6 +331,10 @@ def _main() -> int:
 
     summary_json = json.dumps(summary, indent=2, allow_nan=False)
     _safe_print(summary_json)
+    # A damaged PDF MuPDF had to repair: written, but part may be missing.
+    pdf_repair_warning = pdf_repair_warning_line(run.extraction)
+    if pdf_repair_warning:
+        _print_stderr(f"WARNING: {pdf_repair_warning}")
     clip_fill_warning = run.extraction.clip_fill_warning()
     if clip_fill_warning:
         _print_stderr(clip_fill_warning)

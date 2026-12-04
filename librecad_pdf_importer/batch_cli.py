@@ -14,6 +14,7 @@ from .exporters.dxf_exporter import (
     export_to_dxf,
     searchable_text_warning_line,
 )
+from .core.document import pdf_repair_warning_line
 from .importer import run_import
 
 
@@ -147,10 +148,15 @@ def main() -> int:
             )
             if search_text_warning:
                 _print_stderr(f"{rel}: {search_text_warning}")
+            # A damaged PDF MuPDF had to repair: written, but part of the
+            # drawing may be missing.
+            pdf_repair_warning = pdf_repair_warning_line(run.extraction)
+            if pdf_repair_warning:
+                _print_stderr(f"{rel}: WARNING: {pdf_repair_warning}")
             warnings = (
                 clip_fill_warnings + int(degraded["total"])
                 + int(search_text["failed"]) + int(search_text["mismatch"])
-                + glyph_code_warnings
+                + glyph_code_warnings + (1 if pdf_repair_warning else 0)
             )
             aggregate["degraded" if degraded["total"] else "passed"] += 1
             aggregate["warnings"] += warnings
@@ -167,6 +173,7 @@ def main() -> int:
                 "clip_fill_delivery": clip_fill_delivery,
                 "text_glyph_codes": glyph_code_delivery,
                 "searchable_text_companions": search_text,
+                "pdf_repaired": bool(pdf_repair_warning),
             })
         except Exception as exc:  # noqa: BLE001
             aggregate["failed"] += 1

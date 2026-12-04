@@ -329,6 +329,15 @@ def _r12_pictures_rows(page_records: list[Dict[str, Any]]) -> list[Dict[str, Any
     ]
 
 
+def _pdf_repair_warning(page_records: list[Dict[str, Any]]) -> str:
+    """The damaged-PDF line any page record carries ('' when none does)."""
+    for record in page_records:
+        warning = str(record.get("pdf_repair_warning") or "")
+        if warning:
+            return warning
+    return ""
+
+
 def _page_progress(position: int, total: int, record: Dict[str, Any]) -> str:
     """A checkpointed page is announced as certified only when all its text is."""
     degraded = _page_degraded_text_items(record)
@@ -376,6 +385,8 @@ def _write_resumable_summary(
     # DXF R12 cannot hold pictures: each one left out is a step-down warning.
     r12_rows = _r12_pictures_rows(page_records)
     r12_pictures = sum(int(row.get("pictures") or 0) for row in r12_rows)
+    # A damaged PDF MuPDF had to repair: one warning for the whole PDF.
+    pdf_repair_note = _pdf_repair_warning(page_records)
     payload = {
         "schema": "bcs.resumable_import_report/1.0",
         "result": "complete" if len(page_records) == len(selected_pages) else "cancelled",
@@ -401,8 +412,10 @@ def _write_resumable_summary(
         # proved.
         "warnings": (
             clip_fill_warnings + text_degrade_warnings + search_text_warnings
-            + glyph_code_warnings + r12_pictures
+            + glyph_code_warnings + r12_pictures + (1 if pdf_repair_note else 0)
         ),
+        "pdf_repaired": bool(pdf_repair_note),
+        "pdf_repair_note": pdf_repair_note,
         "clip_fill_delivery": clip_fill_delivery,
         "text_glyph_codes": glyph_code_delivery,
         # What a search-text warning is about; the page reports name the items.
@@ -580,6 +593,7 @@ def _convert_resumable(
             "text_delivery": dict(page_stats.get("text_delivery") or {}),
             "clip_fill_delivery": dict(page_stats.get("clip_fill_delivery") or {}),
             "text_glyph_codes": dict(page_stats.get("text_glyph_codes") or {}),
+            "pdf_repair_warning": str(page_stats.get("pdf_repair_warning") or ""),
             "searchable_text_companions": dict(
                 page_stats.get("searchable_text_companions") or {}
             ),
@@ -631,6 +645,8 @@ def _convert_resumable(
         "text_glyph_code_warning": glyph_code_warning_line(
             record.get("text_glyph_codes") or {} for record in records
         ),
+        # The same PDF for every page: said once, pages resumed included.
+        "pdf_repair_warning": _pdf_repair_warning(records),
         "searchable_text_warning": searchable_text_warning_line(_search_text_block(records)),
         # The drawing scale read from the sheet, pages resumed from an earlier run included.
         "resolved_scale": most_confident_scale(record.get("resolved_scale") for record in records),
@@ -677,6 +693,7 @@ def _convert_via_package(
         searchable_text_warning_line,
         summarize_text_delivery,
     )
+    from librecad_pdf_importer.core.document import pdf_repair_warning_line
     from librecad_pdf_importer.importer import (
         best_resolved_scale,
         failure_import_report_path,
@@ -811,6 +828,9 @@ def _convert_via_package(
             "text_items": text_count,
             "import_report_path": report_path,
             "text_delivery": text_delivery,
+            # A damaged PDF MuPDF had to repair: delivered, but part of the
+            # drawing may be missing ('' for an intact PDF).
+            "pdf_repair_warning": pdf_repair_warning_line(run.extraction),
             # The caller shows the line once, at completion ('' when no visible
             # clipped fill was lost); a resumable run merges the blocks of its pages.
             "clip_fill_delivery": run.extraction.clip_fill_delivery(),
