@@ -36,8 +36,8 @@ def build_parser() -> argparse.ArgumentParser:
     """Argument parser for LC CLI (BCS-ARCH-001 Rule 5 sweep).
 
     User-facing flags only: --mode, --text-mode, --import-text/--no-import-text,
-    --searchable-text/--no-searchable-text, --pages, --scale, --dxf-version,
-    --gui, --verbose, plus output/IO controls.
+    --editable-text, --searchable-text/--no-searchable-text, --pages, --scale,
+    --dxf-version, --gui, --verbose, plus output/IO controls.
     Quality-tier flags (--hatch-mode, --arc-mode, --cleanup-level,
     --lineweight-mode, --raster-dpi, --strict-text-fidelity, --no-arcs,
     --no-raster-fallback, --grouping-mode) have been removed — their
@@ -45,7 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
     still allowed when they preserve maximum fidelity and are production-tested.
     """
     parser = argparse.ArgumentParser(description="Convert PDF vectors into LibreCAD-ready DXF.")
-    parser.add_argument("pdf", help="Input PDF path")
+    parser.add_argument("pdf", nargs="?", default=None, help="Input PDF path")
     parser.add_argument("--out", help="Output DXF path (default: <pdf>.dxf)")
     parser.add_argument("--mode", default="auto",
                         choices=["auto", "vector", "raster", "hybrid"],
@@ -60,6 +60,13 @@ def build_parser() -> argparse.ArgumentParser:
                         action=argparse.BooleanOptionalAction,
                         default=None,
                         help="Import text from the PDF (--no-import-text to skip)")
+    parser.add_argument("--editable-text",
+                        action="store_true",
+                        help="Bring words in as editable TEXT drawn in LibreCAD's own "
+                             "font (letter shapes differ from the PDF) instead of exact "
+                             "outlines. Characters that font lacks still come in as "
+                             "outlines and are listed. Works with --text-mode text "
+                             "(the default) or labels")
     parser.add_argument("--searchable-text",
                         action=argparse.BooleanOptionalAction,
                         default=True,
@@ -108,7 +115,7 @@ def main() -> int:
         if "--verbose" in sys.argv[1:]:
             import traceback
 
-            traceback.print_exc()
+            _print_stderr(traceback.format_exc())
         message = f"{type(exc).__name__}: {exc}"
         failure_report = str(getattr(exc, "failure_report_path", "") or "")
         report_error = str(getattr(exc, "failure_report_error", "") or "")
@@ -120,11 +127,24 @@ def main() -> int:
         return 3
 
 
-def _print_stderr(line: str) -> None:
+def _safe_print(text: str = "", *, file: object = None) -> None:
+    """Print to a console stream without letting non-ASCII paths raise UnicodeEncodeError."""
+    target = file if file is not None else sys.stdout
     try:
-        print(line, file=sys.stderr)
-    except UnicodeEncodeError:  # a cp1252 console must not turn the message into a traceback
-        print(line.encode("ascii", "backslashreplace").decode("ascii"), file=sys.stderr)
+        print(text, file=target)
+    except UnicodeEncodeError:
+        encoding = getattr(target, "encoding", None) or "ascii"
+        try:
+            safe = text.encode(encoding, errors="replace").decode(
+                encoding, errors="replace"
+            )
+            print(safe, file=target)
+        except (LookupError, UnicodeEncodeError):
+            print(text.encode("ascii", errors="replace").decode("ascii"), file=target)
+
+
+def _print_stderr(line: str) -> None:
+    _safe_print(line, file=sys.stderr)
 
 
 def _main() -> int:
@@ -135,11 +155,22 @@ def _main() -> int:
 
     args = build_parser().parse_args()
 
+    if args.self_test:
+        from .runtime_self_test import run_runtime_self_test
+
+        return run_runtime_self_test()
+
     if args.preflight:
         from pdfcadcore.preflight_copy import preflight_paragraph
 
-        print(preflight_paragraph("librecad"))
+        _safe_print(preflight_paragraph("librecad"))
         return 0
+
+    if not args.pdf:
+        from pdfcadcore.cli_error_copy import cli_error
+
+        _print_stderr(cli_error("missing_input"))
+        return 1
 
     if args.scale is not None and (not math.isfinite(args.scale) or args.scale <= 0):
         _print_stderr("Scale must be a positive, finite number, such as 1.0 or 0.5.")
@@ -157,11 +188,19 @@ def _main() -> int:
             _print_stderr("The reference lengths produce an invalid scale factor.")
             return 1
 
+    effective_text_mode = args.text_mode or "text"
+    if args.editable_text and effective_text_mode not in ("text", "labels"):
+        _print_stderr(
+            "--editable-text works with --text-mode text (the default) or labels, "
+            f"not {effective_text_mode}."
+        )
+        return 2
+
     pdf_path = Path(args.pdf).expanduser().resolve()
     if not pdf_path.is_file():
         from pdfcadcore.cli_error_copy import cli_error
 
-        print(cli_error("file_not_found", path=str(pdf_path)), file=sys.stderr)
+        _print_stderr(cli_error("file_not_found", path=str(pdf_path)))
         return 1
 
     from pdf_open_guard import precheck_pdf, PdfOpenError
@@ -171,7 +210,7 @@ def _main() -> int:
     except PdfOpenError as exc:
         from pdfcadcore.cli_error_copy import cli_error
 
-        print(cli_error("not_a_pdf", message=str(exc)), file=sys.stderr)
+        _print_stderr(cli_error("not_a_pdf", message=str(exc)))
         return 1
 
     out_path = Path(args.out).expanduser().resolve() if args.out else pdf_path.with_suffix(".dxf")
@@ -222,6 +261,7 @@ def _main() -> int:
                 page_gap_ratio=max(0.0, float(args.page_gap_ratio or 0.0)),
                 provenance_opts=run.config,
                 searchable_text=bool(args.searchable_text),
+                librecad_editable_text=bool(args.editable_text and run.config.import_text),
             ),
         )
     except Exception as exc:  # noqa: BLE001 - every failed export leaves a report
@@ -291,7 +331,7 @@ def _main() -> int:
     }
 
     summary_json = json.dumps(summary, indent=2, allow_nan=False)
-    print(summary_json)
+    _safe_print(summary_json)
     clip_fill_warning = run.extraction.clip_fill_warning()
     if clip_fill_warning:
         _print_stderr(clip_fill_warning)
@@ -316,14 +356,14 @@ def _main() -> int:
         report = Path(args.json).expanduser().resolve()
         report.parent.mkdir(parents=True, exist_ok=True)
         report.write_text(summary_json, encoding="utf-8")
-        print(f"Wrote report: {report}")
+        _safe_print(f"Wrote report: {report}")
 
     if args.launch:
         ok, message = launch_librecad(
             export.output_path,
             executable=librecad_contract_executable,
         )
-        print(message)
+        _safe_print(message)
 
     run.close()
     return 0
