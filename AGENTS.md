@@ -27,16 +27,18 @@ Run the test suite locally before opening a pull request:
 python -m pytest tests/ -v
 ```
 
-- When launching LibreCAD GUI/CLI checks on the shared workstation, acquire the `native-cad` lock via `C:\BlueCollar-Shared\bc_lock.py` (`C:\BlueCollar-Shared\locks`, `--ram-gb 0`) and never terminate another worker's CAD process.
-- Store validation artifacts and receipts under `G:\BlueCollar-Test-Results`, never on `D:`.
+- When launching LibreCAD GUI/CLI checks on the shared workstation: if `C:\BlueCollar-Shared\bin\bc_lock.py` exists, take the `native-cad` lock with it (`--ram-gb 0`); otherwise run only one heavy job at a time. Never terminate another worker's CAD process.
+- Store local validation artifacts and receipts under `C:\TMP\BlueCollar-Test-Results\<date>` (G: is a failing drive; do not use `D:`).
 
 ## Privacy gate (mandatory before commit and push)
 
 Never commit or display customer PDFs, CAD drawings, job numbers, piece marks, company names, or personal paths. Use fictional identifiers (such as `D042-10` or `SYNTHETIC-PRIVATE-DRAWING-ID`) in tests and documentation.
 
-Run the private privacy guard before every commit and push:
+If the private privacy guard exists on your machine, run it before every commit and push:
 
 ```powershell
 py -3 -B -I C:\BlueCollar-Private\hooks\privacy_guard.py staged
 py -3 -B -I C:\BlueCollar-Private\hooks\privacy_guard.py range origin/main..HEAD
 ```
+
+Otherwise, read your whole diff (`git diff origin/main...HEAD`) for real job numbers, piece marks, customer or company names, drawing file names and personal paths before you push.
