@@ -9,15 +9,11 @@ Modes are extraction **strategy** (Auto / Vector / Raster / Hybrid), not quality
 **LibreCAD 2.2+**. The standalone portable importer bundles its Python runtime;
 LibreCAD remains the supported editor/viewer for the generated DXF.
 
-## Oldest tested
+## Tested host
 
-| Host | Status |
-|------|--------|
-| LibreCAD 2.2.x+ | ✅ Supported |
-| LibreCAD 2.1.x / 2.0.x | ⚠️ Unverified; upgrade recommended |
-| LibreCAD &lt; 2.0 | ❌ Not supported |
-
-Portable Windows ZIP smoke-tested at release; full GUI verification is manual.
+LibreCAD 2.2.1.5 on 64-bit Windows was used for native open, Save As DXF 2007
+and fresh reopen. The portable conversion program runs independently of the
+LibreCAD menu plugin. [Native round-trip results](docs/validation/2026-10-15-native-roundtrip.md).
 
 ## Ruby / Python ABI
 
@@ -73,12 +69,16 @@ Portable users: run `lcpdf-gui.exe` from extracted ZIP — no terminal required.
 
 ## LibreCAD version matrix
 
-| LibreCAD | Python (standalone) | ezdxf | PyMuPDF | FontTools | Status |
-|----------|---------------------|-------|---------|-----------|--------|
-| 2.2.x+ | 3.12+ | 1.4.4 | 1.28.2 | 4.63.0 | ✅ Supported |
-| 2.1.x | 3.12+ | 1.4.4 | 1.28.2 | 4.63.0 | ⚠️ Unverified |
-| 2.0.x | 3.12+ | 1.4.4 | 1.28.2 | 4.63.0 | ⚠️ Unverified |
-| < 2.0 | | | | | ❌ Not supported |
+| LibreCAD host | DXF editor | Import PDF menu plugin |
+|---------------|------------|------------------------|
+| 2.2.1.5, Windows x64 | Native open, Save As and reopen checked | Verified with Qt 5.15 |
+| Other 2.2.x builds | Supported host family | Built for Windows x64 with Qt 5.15 |
+| 2.1.x and 2.0.x | Unverified | Outside the supported menu-plugin target |
+| Earlier than 2.0 | Unsupported | Unsupported |
+
+The Windows portable ZIP includes Python 3.12.10. Source installations require
+Python 3.12 or newer. Standalone conversion and the host's Qt plugin use
+different runtimes.
 
 ### LibreCAD-specific behavior
 

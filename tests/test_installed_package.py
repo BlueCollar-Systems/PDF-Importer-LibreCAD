@@ -1,13 +1,13 @@
 """Exercise the wheel from outside the checkout, as a source-install user does."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tomllib
-import zipfile
 
 import pymupdf
 
@@ -25,14 +25,19 @@ def test_installed_wheel_opens_and_converts_without_checkout_modules(tmp_path):
         shutil.copytree(root / name, source / name, ignore=shutil.ignore_patterns("__pycache__"))
     wheels = tmp_path / "wheels"
     built = subprocess.run(
-        [sys.executable, "-m", "pip", "wheel", ".", "--no-deps",
+        [sys.executable, "-I", "-m", "pip", "wheel", ".", "--no-deps",
          "--wheel-dir", str(wheels)],
         cwd=source, capture_output=True, text=True, timeout=180,
     )
     assert built.returncode == 0, built.stdout + built.stderr
     installed = tmp_path / "installed"
-    with zipfile.ZipFile(next(wheels.glob("*.whl"))) as wheel:
-        wheel.extractall(installed)
+    (wheel,) = wheels.glob("*.whl")
+    install = subprocess.run(
+        [sys.executable, "-I", "-m", "pip", "install", "--no-index", "--no-deps",
+         "--target", str(installed), str(wheel)],
+        cwd=tmp_path, capture_output=True, text=True, timeout=60,
+    )
+    assert install.returncode == 0, install.stdout + install.stderr
     drawing = tmp_path / "drawing.pdf"
     with pymupdf.open() as doc:
         page = doc.new_page(width=144, height=144)
@@ -40,20 +45,30 @@ def test_installed_wheel_opens_and_converts_without_checkout_modules(tmp_path):
         doc.save(drawing)
     output = tmp_path / "drawing.dxf"
     probe = """
+import json
 import sys
+from importlib.metadata import distribution
+from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from librecad_pdf_importer import dependency_manager
-from runtime_requirements import load_runtime_requirements
-from pdf_open_guard import precheck_pdf
+import pdfcadcore
+import runtime_requirements
+import pdf_open_guard
 import pdf2dxf
-assert len(load_runtime_requirements()) == 5
-assert precheck_pdf(sys.argv[2]) == 1
+installed = Path(sys.argv[1]).resolve()
+for module in (dependency_manager, pdfcadcore, runtime_requirements, pdf_open_guard, pdf2dxf):
+    assert Path(module.__file__).resolve().is_relative_to(installed), module.__file__
+dist = distribution("pdf2dxf")
+assert Path(dist.locate_file("")).resolve() == installed
+assert sorted(runtime_requirements.load_runtime_requirements()) == sorted(json.loads(sys.argv[4]))
+assert pdf_open_guard.precheck_pdf(sys.argv[2]) == 1
 raise SystemExit(pdf2dxf.main([sys.argv[2], sys.argv[3], '--no-import-text']))
 """
     env = dict(os.environ)
     env.pop("PYTHONPATH", None)
     result = subprocess.run(
-        [sys.executable, "-I", "-c", probe, str(installed), str(drawing), str(output)],
+        [sys.executable, "-I", "-c", probe, str(installed), str(drawing), str(output),
+         json.dumps(metadata["project"]["dependencies"])],
         cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60,
     )
     assert result.returncode == 0, result.stdout + result.stderr

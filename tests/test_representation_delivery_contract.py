@@ -3988,19 +3988,12 @@ def test_real_embedded_chart_fonts_drive_the_requested_dxf_representation(
         evidence = attempt["evidence"]
         assert evidence["font_resolution_source"] == "embedded_pdf_font"
         assert evidence["font_exact_match"] is True
-        visual_evidence = (
-            evidence
-            if expected_final in {"text", "labels", "3d_text"}
-            else evidence["source_text_evidence"]
-        )
-        assert visual_evidence["source_font_em_height"] > 0.0
-        assert visual_evidence["source_cap_height_ratio"] > 0.0
-        assert visual_evidence["expected_height"] == pytest.approx(
-            visual_evidence["source_font_em_height"]
-            * visual_evidence["source_cap_height_ratio"]
-        )
-        assert visual_evidence["actual_height"] == pytest.approx(
-            visual_evidence["expected_height"]
+        assert attempt["type_verified"] and attempt["visual_verified"]
+        assert evidence["source_cap_height_ratio"] > 0
+        left, bottom, right, top = evidence["expected_outline_bbox"]
+        assert right > left and top > bottom
+        assert evidence["actual_outline_bbox"] == pytest.approx(
+            evidence["expected_outline_bbox"]
         )
         asset_path = Path(evidence["resolved_font_filename"])
         assert asset_path.is_file()
@@ -4015,7 +4008,17 @@ def test_real_embedded_chart_fonts_drive_the_requested_dxf_representation(
 
     drawing = ezdxf.readfile(output)
     if mode in {"text", "labels", "3d_text"}:
-        assert {entity.dxftype() for entity in drawing.modelspace()} == {"INSERT"}
+        model = drawing.modelspace()
+        search = [entity for entity in model if entity.dxf.layer.endswith("_TEXT_SEARCH")]
+        assert len(search) == len(by_font)
+        assert all(entity.dxftype() == "TEXT" for entity in search)
+        assert all(drawing.layers.get(entity.dxf.layer).is_frozen() for entity in search)
+        assert sorted(entity.dxf.text for entity in search) == sorted(
+            item.text for item in by_font.values()
+        )
+        visible = [entity for entity in model if not entity.dxf.layer.endswith("_TEXT_SEARCH")]
+        assert len(visible) == len(by_font)
+        assert all(entity.dxftype() == "INSERT" for entity in visible)
         text_attempts = [
             next(
                 attempt
@@ -4025,26 +4028,19 @@ def test_real_embedded_chart_fonts_drive_the_requested_dxf_representation(
             for item in result.text_deliveries
         ]
         assert all(attempt["outcome"] == "impossible" for attempt in text_attempts)
-        text_attempt_evidence = [
-            attempt["evidence"] for attempt in text_attempts
-        ]
-        assert all(
-            evidence["parent_native_text_delivery_verified"] is True
-            for evidence in text_attempt_evidence
-        )
-        assert all(
-            evidence["parent_visual_fidelity_verified"] is False
-            for evidence in text_attempt_evidence
-        )
-        if mode in {"text", "labels"}:
-            assert all(
-                evidence["parent_native_font_substitution_accepted"] is False
-                for evidence in text_attempt_evidence
-            )
-            assert all(
-                evidence["fallback_authorized_for_this_item"] is True
-                for evidence in text_attempt_evidence
-            )
+        for attempt in text_attempts:
+            evidence = attempt["evidence"]
+            if evidence["librecad_lff_required_glyphs_drawable_verified"] is False:
+                # The deterministic LFF lacks the chart's capital phi.
+                assert evidence["librecad_lff_missing_codepoints"] == ["U+03A6"]
+                assert "Φ" in by_font[evidence["font_asset_span_font_name"]].text
+                assert "U+03A6" in attempt["reason"]
+            else:
+                assert evidence["parent_native_text_delivery_verified"] is True
+                assert evidence["parent_visual_fidelity_verified"] is False
+                if mode in {"text", "labels"}:
+                    assert evidence["parent_native_font_substitution_accepted"] is False
+                    assert evidence["fallback_authorized_for_this_item"] is True
         if mode == "labels":
             assert all(
                 item["attempts"][0]["evidence"][
@@ -4054,13 +4050,15 @@ def test_real_embedded_chart_fonts_drive_the_requested_dxf_representation(
                 for item in result.text_deliveries
             )
         if mode == "3d_text":
-            assert all(
-                item["attempts"][0]["evidence"][
-                    "parent_native_text_delivery_verified"
-                ]
-                is False
-                for item in result.text_deliveries
-            )
+            for item in result.text_deliveries:
+                attempted = item["attempts"][0]
+                assert attempted["attempted_representation"] == "3d_text"
+                assert attempted["outcome"] == "impossible"
+                evidence = attempted["evidence"]
+                if evidence["librecad_lff_required_glyphs_drawable_verified"] is False:
+                    assert evidence["librecad_lff_missing_codepoints"] == ["U+03A6"]
+                else:
+                    assert evidence["parent_native_text_delivery_verified"] is False
     assert not list(tmp_path.rglob("*.tmp"))
 
 
@@ -4145,7 +4143,10 @@ def test_real_image_only_chart_explicit_page_raster_survives_source_cleanup(
     assert len(images) == 1
     image = images[0]
     image_def = drawing.entitydb.get(str(image.dxf.image_def_handle))
-    staged_asset = Path(str(image_def.dxf.filename)).resolve()
+    relative_asset = Path(str(image_def.dxf.filename))
+    assert not relative_asset.is_absolute()
+    staged_asset = (output.parent / relative_asset).resolve()
+    assert staged_asset.is_relative_to(output.with_name(f"{output.stem}_assets"))
     assert hashlib.sha256(staged_asset.read_bytes()).hexdigest() == source_sha
     actual_width = math.hypot(image.dxf.u_pixel.x, image.dxf.u_pixel.y) * float(
         image.dxf.image_size.x
