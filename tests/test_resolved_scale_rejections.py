@@ -55,3 +55,40 @@ def test_temporal_context_is_removed_without_discarding_a_real_scale() -> None:
     assert with_date.source == "titleblock"
     assert with_time.factor == 50.0
     assert with_time.source == "titleblock"
+
+
+def test_spacing_and_repeat_count_notes_are_never_accepted_as_scale() -> None:
+    for note in (
+        "10@11=9'-2",
+        "12@11=11'-0",
+        "11@11=10'-1",
+        "8@4=2'-8",
+        "3@4=1'-0",
+        "10 @ 11\" = 9'-2\"",
+        "10 SP @ 4\" = 3'-4\"",
+        "10 TREADS @ 11\" = 9'-2\"",
+        "6X11=5'-6\"",
+        "6 x 11\" = 5'-6\"",
+        "11 = 9'-2",
+    ):
+        result = resolve_page_scale(_page(note))
+
+        assert result.factor == 1.0, note
+        assert result.source == "default", note
+        assert result.confidence == 0.0, note
+        assert result.fallback_reason == "no_scale_detected", note
+
+
+def test_spacing_note_on_same_line_does_not_hide_real_scale() -> None:
+    result = resolve_page_scale(_page("10@11=9'-2 SCALE: 1/4\" = 1'-0\""))
+
+    assert result.factor == 48.0
+    assert result.source == "titleblock"
+
+
+def test_mixed_fraction_and_engineering_scales_remain_valid() -> None:
+    mixed = resolve_page_scale(_page('1-1/2" = 1\'-0"'))
+    eng = resolve_page_scale(_page('1" = 10\''))
+
+    assert mixed.factor == 8.0
+    assert eng.factor == 120.0
