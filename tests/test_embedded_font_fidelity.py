@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections import Counter
 import struct
 from io import BytesIO
 from unittest.mock import patch
@@ -374,14 +373,16 @@ def test_real_chart_maps_each_span_font_to_its_exact_distinct_embedded_asset(
 ):
     with pymupdf.open(welding_symbol_chart) as document:
         page_data = extract_page(document[0], page_num=0, detect_arcs=False)
+        spans = [
+            (span["font"], "".join(char["c"] for char in span["chars"]))
+            for block in document[0].get_text("rawdict")["blocks"]
+            for line in block.get("lines", ())
+            for span in line["spans"]
+        ]
 
-    counts = Counter(item.font_name for item in page_data.text_items)
-    assert counts == {
-        "Siwa-Regular": 283,
-        "Siwa-Bold": 84,
-        "ArialMT": 1,
-        "MyriadPro-Regular": 4,
-    }
+    # A different MuPDF version can split a span differently. Check every
+    # character and font against this PDF's source spans in their source order.
+    assert [(item.font_name, item.text) for item in page_data.text_items] == spans
 
     by_name = {}
     for item in page_data.text_items:
@@ -400,8 +401,12 @@ def test_real_chart_maps_each_span_font_to_its_exact_distinct_embedded_asset(
         assert item.source_bbox_pdf is not None
         assert item.bbox is not None
         assert tuple(item.source_bbox_pdf) != tuple(item.bbox)
-        by_name.setdefault(item.font_name, asset)
-        assert by_name[item.font_name] is asset
+        program = by_name.setdefault(item.font_name, asset)
+        # Each span carries its own character binding to the same font program.
+        assert asset.source_xref == program.source_xref
+        assert asset.source_bytes == program.source_bytes
+        assert asset.usable_bytes == program.usable_bytes
+        assert asset.asset_id == program.asset_id
 
     assert set(by_name) == {
         "Siwa-Regular",

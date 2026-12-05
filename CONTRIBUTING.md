@@ -22,3 +22,25 @@ Ask the owner for the hub and Desktop `PDFTest Files` (import outputs live there
 ```powershell
 python -m pytest tests/ -v
 ```
+
+The installed-package test builds a wheel in a fresh Python build environment.
+For a disconnected test machine, stage the build requirements from
+`pyproject.toml` while the package index is available, or copy a wheelhouse
+prepared with the same Python version. The test environment also needs the
+usual runtime dependencies and pytest.
+
+```powershell
+$wheelhouse = Join-Path $env:TEMP 'librecad-build-wheels'
+$buildRequirements = python -c "import tomllib; print(*tomllib.load(open('pyproject.toml','rb'))['build-system']['requires'], sep='\n')"
+python -m pip download --only-binary=:all: --dest $wheelhouse $buildRequirements
+```
+
+In the offline test shell, point pip at that directory. The isolated build
+installs the declared backend from those wheels, including its dependencies.
+
+```powershell
+$env:PIP_NO_INDEX = '1'
+$wheelhouse = Join-Path $env:TEMP 'librecad-build-wheels'
+$env:PIP_FIND_LINKS = ([uri](Get-Item $wheelhouse).FullName).AbsoluteUri
+python -m pytest tests/test_installed_package.py -q
+```

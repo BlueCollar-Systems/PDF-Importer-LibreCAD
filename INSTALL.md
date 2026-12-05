@@ -113,20 +113,19 @@ The graphical interface uses **Auto** import only (vector/raster/hybrid chosen p
 
 ### Before you import (text modes)
 
-- **Text** — the native DXF `TEXT` candidate is built and checked first, but
-  LibreCAD's substituted LFF font does not reproduce the source glyphs, so visible
-  text is delivered as exact Glyph outlines (reported as that fallback). Only a
-  whitespace-only span ends as native `TEXT`.
-- **Labels** — DXF has no native Label entity; that is recorded, then the span
-  follows the Text path above and is delivered as Glyph outlines.
-- **3D Text** — attempts DXF `TEXT` with thickness and +Z extrusion first;
-  native success also requires verified 3D display/edit semantics in the parent,
-  which 2D LibreCAD cannot give, so the span is delivered as Glyph outlines.
+- **Exact look** is the GUI default. It draws visible letters as grouped outlines.
+- **Editable text (LibreCAD font)** writes eligible words as visible, editable DXF
+  `TEXT`. The font, pen and layout checks must pass. LibreCAD letter shapes can
+  differ from the PDF. For the same choice in the portable CLI, run
+  `pdf2dxf.exe drawing.pdf --editable-text`. This flag supports `text` (the CLI
+  default) and `labels`. Check the import report for words that became outlines or images.
+- **Labels** follows the flat Text path because DXF has no native Label entity.
+- **3D Text** checks extrusion and follows the flat fallback ladder in 2D LibreCAD.
 - **Glyphs** — grouped outline block references.
 - **Geometry** — raw outline edges, not editable as text.
 - **Raster** — source-bound exact item pixels in a verified DXF `IMAGE`.
-- **Searchable text (every mode)** — outlines are the visual truth, and the exact
-  strings are hidden native `TEXT` on the frozen, non-plotting layer
+- **Searchable text** — representable strings from outlined and rasterized spans
+  also appear as hidden native `TEXT` on the frozen layer
   `P###_TEXT_SEARCH`. To work with editable LFF text, thaw `P###_TEXT_SEARCH` and
   freeze `P###_TEXT`; to print that text, also switch the layer's print flag on in
   the layer list (the layer is non-plotting). `--no-searchable-text` (CLI) leaves
@@ -136,13 +135,8 @@ The graphical interface uses **Auto** import only (vector/raster/hybrid chosen p
   find non-ASCII strings.
 - Scale warnings appear in `import_report.json` (`extra.scale_crosscheck` / `human_summary`) when title-block scale is uncertain.
 
-The GUI and CLI expose the same six representation choices. The selected type
-is attempted and verified item by item. For Text, Labels, and 3D Text a visibly
-substituted LibreCAD LFF font is never certified as delivered Text (since
-1.0.81): the span descends to exact Glyph outlines and the report says so. The
-hidden `P###_TEXT_SEARCH` companions keep the exact string, anchor, rotation, and
-source-width FIT alignment and certify nothing. The result dialog, log, and
-complete report show requested and delivered types.
+The result dialog, log and import report show the requested and delivered types.
+Words delivered as visible native text already carry their string and need no hidden copy.
 
 ## Modes (BCS-ARCH-001, CLI/batch)
 
@@ -158,18 +152,13 @@ only in extraction strategy, not in quality tier.
 
 ### Text Rendering (orthogonal)
 
-GUI and CLI: `text`, `labels`, `3d_text`, `glyphs`, `geometry`, and `raster` as
-distinct requests, plus the Import text toggle. Text builds the native `TEXT`
-candidate first and 3D Text first attempts native `TEXT` with verified extrusion,
-but a visibly substituted LibreCAD LFF font is never certified as delivered Text
-(since 1.0.81): a visible span is delivered as exact Glyph outlines and reported
-as that fallback, and only a whitespace-only span ends as native `TEXT`. DXF has
-no native Label entity, so Labels records that exact item-scoped impossibility
-instead of relabeling TEXT/MTEXT and then follows the same Text path to Glyph
-outlines. Glyphs are grouped block references, Geometry is raw modelspace edges,
-and requested Raster is an exact source-item `IMAGE`. In every mode the exact
-strings are hidden native `TEXT` on the frozen layer `P###_TEXT_SEARCH`
-(`--no-searchable-text` leaves it out).
+The six requests are `text`, `labels`, `3d_text`, `glyphs`, `geometry` and
+`raster`. Under the CLI's default Text policy, a visible word that needs a
+substituted font normally becomes a Glyph outline. Choose Editable text in
+the window or use `pdf2dxf.exe --editable-text` for eligible native text.
+With the v1.0.119 download, use `pdf2dxf.exe drawing.pdf --editable-text`.
+The current source also accepts `lcpdf-import drawing.pdf --editable-text`.
+For batch conversion, `lcpdf-batch --text-mode` selects the representation.
 
 ## Requirements
 
