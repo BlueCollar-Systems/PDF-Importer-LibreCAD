@@ -385,17 +385,47 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -e
+          set -euo pipefail
           TAG="v${{ needs.release.outputs.version }}"
           TITLE="v${{ needs.release.outputs.version }} — PDF to DXF Converter for LibreCAD"
           VERSION="${{ needs.release.outputs.version }}"
           RELEASE_TARGET="${{ needs.release.outputs.release_target }}"
+          TARGET_SHA="${RELEASE_TARGET:-$GITHUB_SHA}"
           PORTABLE="dist/LibreCAD-PDF-Importer-Windows-Portable_v${VERSION}.zip"
           SOURCE="dist/LibreCAD-PDF-Importer_v${VERSION}.zip"
+          PORTABLE_NAME="$(basename "$PORTABLE")"
+          REPO_URL="https://github.com/${GITHUB_REPOSITORY}"
+          CURATED_NOTES="docs/release-notes/v${VERSION}.md"
+          NOTES_FILE="${RUNNER_TEMP}/release-notes-${TAG}.md"
+
+          if [ -f "$CURATED_NOTES" ] && [ ! -L "$CURATED_NOTES" ] && [ -s "$CURATED_NOTES" ]; then
+            cp "$CURATED_NOTES" "$NOTES_FILE"
+          else
+            cat > "$NOTES_FILE" <<EOF
+          ## Start here - LibreCAD v${VERSION}
+
+          1. Download **[${PORTABLE_NAME}](${REPO_URL}/releases/download/${TAG}/${PORTABLE_NAME})** below and extract it to a writable folder. Open **lcpdf-gui.exe**; no separate Python or administrator rights are needed.
+          2. Choose your PDF and output DXF, start with one page and the default text settings, then press **Convert / Resume**. Open the DXF in LibreCAD, or select **Open in LibreCAD after convert**.
+          3. Compare the drawing, text and one known dimension with the PDF. Keep the generated DXF and use **Save As** for any LibreCAD-saved copy.
+
+          **Host:** The portable download is for Windows; LibreCAD 2.2+ is the supported editor. The optional menu helper requires Windows x64 LibreCAD 2.2.x with Qt 5.15. The converter works without that helper and offline after download. [Install guide](${REPO_URL}/blob/${TAG}/INSTALL.md).
+
+          **Known limits:** Default exact-look text can use glyph outlines; **Editable text** accepts checked native text and reports font substitution. LibreCAD is a 2D host. Scans do not become editable vectors. Native saves can change line patterns, and white-paper Preview can remain faint or fragmented; complete source-page visual equality is not claimed.
+
+          **Help and rollback:** Open the \`_import_report.json\` beside the DXF in [Report Doctor](https://bluecollar-systems.com/report-doctor). Keep your PDF and original generated DXF. To return to a working converter, extract the earlier [portable release](${REPO_URL}/releases) into a separate folder and run its \`lcpdf-gui.exe\`.
+          EOF
+            GENERATED_NOTES="$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
+              -f tag_name="$TAG" \
+              -f target_commitish="$TARGET_SHA" \
+              --jq .body 2>/dev/null || true)"
+            if [ -n "$GENERATED_NOTES" ]; then
+              printf '\n---\n\n%s\n' "$GENERATED_NOTES" >> "$NOTES_FILE"
+            fi
+          fi
 
           # Create the tag through the releases API. No repository-controlled
           # executable is invoked while the contents:write token is exported.
-          gh release create "$TAG" --target "${RELEASE_TARGET:-$GITHUB_SHA}" --title "$TITLE" --generate-notes --latest "$PORTABLE" "$SOURCE"
+          gh release create "$TAG" --target "$TARGET_SHA" --title "$TITLE" --notes-file "$NOTES_FILE" --latest "$PORTABLE" "$SOURCE"
           echo "minted=true" >> "$GITHUB_OUTPUT"
 
       - name: Check website dispatch token secret
