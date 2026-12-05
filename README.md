@@ -747,7 +747,8 @@ pdfcadcore/           Shared PDF extraction core
 
 | Limitation | Details |
 |-----------|---------|
-| Encrypted PDFs | Password-protected PDFs must be unlocked before import |
+| Password-locked PDFs | A PDF that needs a password to open must be saved as an unlocked copy in a PDF reader first. A PDF with only an owner (permissions) password converts normally |
+| Damaged PDFs | A damaged or cut-off PDF that PyMuPDF can repair is converted with a warning that parts of the drawing may be missing (`pdf2dxf.exe` records it in the import report only) |
 | Compression filters | Decoding is delegated to PyMuPDF. Malformed or non-standard compressed object streams may fail to parse |
 | Raster-only scans | Pure raster PDFs produce no vector geometry |
 | Transparency | LibreCAD does not generally composite DXF fill transparency. The final rectangle repair requires a proven source suffix, solid opaque strokes, Normal blending and no masks or transparency groups; other cases retain their existing display limitations. R12 does not use this repair. |

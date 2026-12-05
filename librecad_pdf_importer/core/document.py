@@ -22,7 +22,7 @@ from pdfcadcore.drawing_clips import (
     get_clip_aware_drawings,
     summarize_clip_fill_issues,
 )
-from pdfcadcore.fitz_loader import safe_open
+from pdfcadcore.fitz_loader import DAMAGED_PDF_WARNING, safe_open, was_repaired
 from pdfcadcore.geometry_cleanup import _dxf_arc_angles, circle_fit
 from pdfcadcore.glyph_code_recovery import (
     glyph_code_delivery_block,
@@ -189,6 +189,15 @@ def glyph_code_warning_line(deliveries: Iterable[dict],
     return summarize_glyph_code_block(merge_glyph_code_deliveries(deliveries), see)
 
 
+def pdf_repair_warning_line(extraction: object) -> str:
+    """One operator line when the PDF was damaged and MuPDF had to repair it.
+
+    '' for an intact PDF, and for any extraction that does not say it was
+    repaired (older callers and test doubles).
+    """
+    return DAMAGED_PDF_WARNING if getattr(extraction, "pdf_repaired", False) is True else ""
+
+
 def clip_fill_warning_line(deliveries: Iterable[dict], see: str = CLIP_FILL_SEE_IMPORT_REPORT) -> str:
     """One operator line over a document's clip_fill_delivery blocks (one block per
     separately imported page); '' when no visible fill was lost."""
@@ -217,6 +226,9 @@ class DocumentExtraction:
     pdf_path: str
     pages: List[ExtractedPage] = field(default_factory=list)
     requested_mode: str = "auto"              # BCS-ARCH-001 user request
+    # MuPDF had to rebuild a damaged (often cut-off) PDF to read it: the
+    # drawing is delivered, but part of it may be missing.
+    pdf_repaired: bool = False
     _temporary_image_workspace: Optional[tempfile.TemporaryDirectory] = field(
         default=None,
         repr=False,
@@ -1010,11 +1022,14 @@ def _extract_document_impl(
                 opts.progress_callback,
                 f"Extracted source page {page_number} ({page_position}/{len(pages)})",
             )
+        # Read after the pages: MuPDF may also repair while it loads a page.
+        pdf_repaired = was_repaired(doc)
 
     return DocumentExtraction(
         pdf_path=pdf_path,
         pages=extracted,
         requested_mode=mode,
+        pdf_repaired=pdf_repaired,
         _temporary_image_workspace=image_workspace,
     )
 

@@ -8,8 +8,28 @@ import sys
 from typing import Any, List, Optional
 
 
+#: Shown when a PDF needs a password to open. No importer has a password
+#: field, so the message says what to do instead of asking for one.
+PASSWORD_PROTECTED_MESSAGE = (
+    "This PDF is locked with a password. Open it in a PDF reader, save an "
+    "unlocked copy, then import that copy."
+)
+
+#: Shown when MuPDF had to rebuild a damaged or cut-off PDF to open it. Many
+#: repaired files are complete, so the import goes ahead with this warning.
+DAMAGED_PDF_WARNING = (
+    "This PDF was damaged and had to be repaired, so parts of the drawing may "
+    "be missing. Check the result against the PDF, or re-save the PDF from the "
+    "program that made it."
+)
+
+
 class PdfOpenError(Exception):
-    """Typed rejection for malformed, empty, or encrypted PDFs at open time."""
+    """Typed rejection for malformed, empty, or password-locked PDFs at open time.
+
+    A damaged PDF that MuPDF can repair is not rejected: see
+    :func:`damaged_pdf_warning`.
+    """
 
     def __init__(self, reason: str, message: str) -> None:
         self.reason = reason
@@ -63,10 +83,7 @@ def _classify_open_failure(exc: BaseException) -> PdfOpenError:
     name = type(exc).__name__
     msg = str(exc).lower()
     if "password" in msg or "encrypt" in msg:
-        return PdfOpenError(
-            "password_protected",
-            "This PDF is password-protected; supply credentials to import.",
-        )
+        return PdfOpenError("password_protected", PASSWORD_PROTECTED_MESSAGE)
     if name in {"EmptyFileError"}:
         return PdfOpenError("empty_file", "File is empty — not a valid PDF.")
     if name in {"FileDataError", "FileNotFoundError"}:
@@ -75,7 +92,14 @@ def _classify_open_failure(exc: BaseException) -> PdfOpenError:
 
 
 def safe_open(path: str, *, prefer_lib_dir: Optional[str] = None) -> Any:
-    """Open a PDF with clean typed errors instead of raw PyMuPDF tracebacks."""
+    """Open a PDF with clean typed errors instead of raw PyMuPDF tracebacks.
+
+    Refused: missing, empty, non-PDF, page-less, and files that need a
+    password to open. A file with only an owner (permissions) password opens
+    without one, so it is not refused. A damaged or cut-off file that MuPDF
+    repairs while opening is returned too; callers pass
+    :func:`damaged_pdf_warning` on to the user and the import report.
+    """
     pdf_path = str(path)
     if not os.path.exists(pdf_path):
         raise PdfOpenError("empty_file", f"File not found: {pdf_path}")
@@ -97,29 +121,33 @@ def safe_open(path: str, *, prefer_lib_dir: Optional[str] = None) -> Any:
     except Exception as exc:  # noqa: BLE001 — normalize host-facing open failures
         raise _classify_open_failure(exc) from exc
 
+    # needs_pass / is_encrypted stay False for an owner-password-only file:
+    # MuPDF opens it with the empty user password, as every PDF reader does.
     if getattr(doc, "needs_pass", False) or getattr(doc, "is_encrypted", False):
         doc.close()
-        raise PdfOpenError(
-            "password_protected",
-            "This PDF is password-protected; supply credentials to import.",
-        )
-    metadata = getattr(doc, "metadata", None) or {}
-    try:
-        encryption = str(metadata.get("encryption") or "").strip()
-    except Exception:
-        encryption = ""
-    # An empty open-password still carries a security lock. MuPDF opens it
-    # without setting needs_pass. Treat that the same as a locked file.
-    if encryption and encryption.lower() != "none":
-        doc.close()
-        raise PdfOpenError(
-            "password_protected",
-            "This PDF is password-protected; supply credentials to import.",
-        )
+        raise PdfOpenError("password_protected", PASSWORD_PROTECTED_MESSAGE)
     if int(getattr(doc, "page_count", 0) or 0) == 0:
         doc.close()
         raise PdfOpenError("corrupt", "PDF has no readable pages.")
     return doc
+
+
+def was_repaired(doc: Any) -> bool:
+    """True when MuPDF had to rebuild a damaged PDF's structure to read it.
+
+    A truncated file is the common case: MuPDF rebuilds what it can find and
+    the rest of the drawing is silently missing. Documents without the flag
+    (test doubles, non-PDF documents) and closed documents read as False.
+    """
+    try:
+        return bool(getattr(doc, "is_repaired", False))
+    except Exception:  # noqa: BLE001 - a closed or foreign document is not "repaired"
+        return False
+
+
+def damaged_pdf_warning(doc: Any) -> str:
+    """The plain warning for a PDF MuPDF had to repair, or '' when it did not."""
+    return DAMAGED_PDF_WARNING if was_repaired(doc) else ""
 
 
 def sample_process_mb() -> float:

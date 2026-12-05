@@ -1551,8 +1551,10 @@ def test_resumable_conversion_carries_degraded_items_to_the_gui(tmp_path) -> Non
     assert stats["text_delivery"]["verified"] is False
     assert stats["text_delivery"]["degraded_items_truncated"] is False
     gui_source = (Path(__file__).resolve().parents[1] / "gui.py").read_text(encoding="utf-8")
-    assert "messagebox.showwarning if degraded_count else messagebox.showinfo" in gui_source
-    assert '"Done with warnings" if degraded_count else "Done"' in gui_source
+    # Degraded items always make it a warning box (a repaired, damaged PDF does too).
+    assert "done_with_warnings = bool(degraded_count or pdf_repair_warning)" in gui_source
+    assert "messagebox.showwarning if done_with_warnings else messagebox.showinfo" in gui_source
+    assert '"Done with warnings" if done_with_warnings else "Done"' in gui_source
 
 
 def test_resumable_report_never_calls_a_page_with_a_degraded_item_certified(tmp_path) -> None:

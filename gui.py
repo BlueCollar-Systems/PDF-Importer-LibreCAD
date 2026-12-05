@@ -816,6 +816,11 @@ class Pdf2DxfApp(tk.Tk):
             glyph_code_warning = str(stats.get("text_glyph_code_warning") or "")
             if glyph_code_warning:
                 self._log(glyph_code_warning)
+            # A damaged PDF MuPDF had to repair: the drawing was written, but part
+            # of it may be missing, so it has to be checked against the PDF.
+            pdf_repair_warning = str(stats.get("pdf_repair_warning") or "")
+            if pdf_repair_warning:
+                self._log(f"WARNING: {pdf_repair_warning}")
             # A lost hidden search-text companion is a warning; the drawing is unaffected.
             search_text_warning = str(stats.get("searchable_text_warning") or "")
             if search_text_warning:
@@ -857,9 +862,10 @@ class Pdf2DxfApp(tk.Tk):
                 self._log(LIBRECAD_NOT_FOUND_TIP)
 
             # The sheet exported, so this is a warning, never an error box.
-            show_done = messagebox.showwarning if degraded_count else messagebox.showinfo
+            done_with_warnings = bool(degraded_count or pdf_repair_warning)
+            show_done = messagebox.showwarning if done_with_warnings else messagebox.showinfo
             self.after(0, lambda: show_done(
-                "Done with warnings" if degraded_count else "Done",
+                "Done with warnings" if done_with_warnings else "Done",
                 (
                     f"Conversion complete, but {degraded_count} text item(s) could not "
                     "be verified and were degraded or dropped. Review them in the log "
@@ -867,6 +873,7 @@ class Pdf2DxfApp(tk.Tk):
                     if degraded_count
                     else "Conversion complete.\n\n"
                 )
+                + (f"{pdf_repair_warning}\n\n" if pdf_repair_warning else "")
                 + f"Pages: {stats.get('pages', '?')}\n"
                  f"Entities: {stats.get('entities', '?')}\n"
                  f"Text requested: {text_delivery.get('requested', 'none')}\n"

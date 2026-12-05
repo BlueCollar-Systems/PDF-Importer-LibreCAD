@@ -71,7 +71,30 @@ class TestPdfOpenGate(unittest.TestCase):
             finally:
                 doc.close()
 
-    def test_blank_password_encryption_is_still_locked(self) -> None:
+    def test_owner_password_only_pdf_opens_like_in_any_pdf_reader(self) -> None:
+        # An empty open password with an owner (permissions) password: every
+        # PDF reader opens it without asking, so it is not a locked file and
+        # must not get the "locked with a password" message (fix list L4).
+        import pymupdf as fitz
+
+        with tempfile.TemporaryDirectory(prefix="lc_open_gate_") as tmp:
+            path = Path(tmp) / "no-edit.pdf"
+            document = fitz.open()
+            document.new_page()
+            document.save(
+                path,
+                encryption=fitz.PDF_ENCRYPT_AES_256,
+                owner_pw="owner-secret",
+                user_pw="",
+            )
+            document.close()
+            doc = safe_open(str(path))
+            try:
+                self.assertEqual(int(doc.page_count), 1)
+            finally:
+                doc.close()
+
+    def test_pdf_that_needs_a_password_says_how_to_unlock_it(self) -> None:
         import pymupdf as fitz
 
         with tempfile.TemporaryDirectory(prefix="lc_open_gate_") as tmp:
@@ -82,13 +105,17 @@ class TestPdfOpenGate(unittest.TestCase):
                 path,
                 encryption=fitz.PDF_ENCRYPT_AES_256,
                 owner_pw="owner-secret",
-                user_pw="",
+                user_pw="user-secret",
             )
             document.close()
             with self.assertRaises(PdfOpenError) as ctx:
                 safe_open(str(path))
             self.assertEqual(ctx.exception.reason, "password_protected")
-            self.assertIn("password-protected", str(ctx.exception))
+            self.assertEqual(
+                str(ctx.exception),
+                "This PDF is locked with a password. Open it in a PDF reader, "
+                "save an unlocked copy, then import that copy.",
+            )
 
     def test_page_list_loop_is_a_plain_error(self) -> None:
         import pymupdf as fitz
