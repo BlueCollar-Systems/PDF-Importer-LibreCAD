@@ -6,6 +6,8 @@ import math
 
 from ezdxf.entities.boundary_paths import ArcEdge, LineEdge
 
+from ..ink_color import dxf_stores_true_color, pre_r2004_aci
+
 APPID = 'BCS_SOURCE_STROKE_INK'
 
 
@@ -30,8 +32,13 @@ def _geometry(hatch):
 
 def add_capsule(doc, layout, proof, rgb, layer, offset_y, source_sha256):
     hatch = layout.add_hatch(color=256, dxfattribs={'layer': layer})
-    hatch.dxf.true_color = (int(round(rgb[0]*255)) << 16 | int(round(rgb[1]*255)) << 8
-                            | int(round(rgb[2]*255)))
+    if dxf_stores_true_color(doc.dxfversion):
+        hatch.dxf.true_color = (int(round(rgb[0]*255)) << 16 | int(round(rgb[1]*255)) << 8
+                                | int(round(rgb[2]*255)))
+    else:
+        # R2000 keeps no true colour (it was dropped on save and the import
+        # stopped); the ink keeps its ACI instead.
+        hatch.dxf.color = pre_r2004_aci(*(int(round(c*255)) for c in rgb[:3]))
     path = hatch.paths.add_edge_path(flags=1)
     for kind, *points in proof['edges_model']:
         mapped = [(float(x), float(y)+offset_y) for x, y in points]
@@ -57,7 +64,7 @@ def add_capsule(doc, layout, proof, rgb, layer, offset_y, source_sha256):
     metadata = json.dumps(record, sort_keys=True, separators=(',', ':'))
     hatch.set_xdata(APPID, [(1000, metadata[i:i+240]) for i in range(0, len(metadata), 240)])
     expectation = dict(handle=str(hatch.dxf.handle), metadata=metadata, geometry=_geometry(hatch),
-                       layer=layer, true_color=hatch.dxf.true_color)
+                       layer=layer, true_color=hatch.dxf.true_color, color=hatch.dxf.color)
     return record, expectation
 
 
@@ -78,6 +85,7 @@ def verify_capsules(doc, expectations):
                 or ''.join(tag.value for tag in hatch.get_xdata(APPID)) != expected['metadata']):
             raise RuntimeError('Source stroke ink identity changed')
         if (hatch.dxf.layer != expected['layer'] or hatch.dxf.true_color != expected['true_color']
+                or hatch.dxf.color != expected.get('color', hatch.dxf.color)
                 or hatch.dxf.invisible or hatch.dxf.transparency):
             raise RuntimeError('Source stroke ink color or visibility changed')
         layer = doc.layers.get(hatch.dxf.layer)

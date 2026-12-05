@@ -707,7 +707,8 @@ paint and Normal-blend proof; it does not provide general PDF compositing.
 
 ## DXF Compatibility
 
-- **R12**: Maximum compatibility. No true-color, limited linetypes, and no
+- **R12**: Maximum compatibility. No true color and no lineweights (lines and
+  fills get the nearest ACI color), limited linetypes, and no
   pictures: each picture is left out, its outline is drawn on layer
   `P###_PICTURES_OMITTED_R12`, and one warning line (log, stderr, report
   `extra.pictures_omitted_r12`) says how many. The rest of the drawing is kept.
@@ -716,8 +717,12 @@ paint and Normal-blend proof; it does not provide general PDF compositing.
   laid under them for the missing ink; at R12 that picture is the one left out.
   A sheet with a smooth colour shading still comes in as a page picture only,
   so at R12 it is just the outline.
-- **R2000 - R2004**: True-color support, standard linetypes.
-- **R2007 - R2018**: Full feature set including lineweights.
+- **R2000**: Lineweights, standard linetypes and pictures, but no true color:
+  each color is written as the nearest of the 255 ACI colors, and black lines
+  and text as ACI 7 (black on a white background, white on a black one), so
+  close shades can come out the same.
+- **R2004 - R2018**: True color, lineweights and standard linetypes. R2007
+  and later files are UTF-8; R12, R2000 and R2004 files are cp1252.
 
 The default R2010 output opens in LibreCAD, AutoCAD 2010+, DraftSight, QCAD,
 and virtually all modern DXF readers.

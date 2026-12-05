@@ -54,7 +54,7 @@ from pdfcadcore.primitives import NormalizedText, TextCharLayout
 from librecad_runtime import redacted_local_path, resolve_librecad_installation
 from librecad_pdf_importer.core.text_paint import bound_fill_receipt, bound_fill_backed_receipt
 from librecad_pdf_importer.ink_color import (
-    INK_RULE_NEAR_BLACK, delivered_rgb8, text_ink_rgb8,
+    INK_RULE_NEAR_BLACK, delivered_rgb8, dxf_stores_true_color, pre_r2004_aci, text_ink_rgb8,
 )
 from librecad_pdf_importer.native_text_styles import native_font_family
 
@@ -3445,7 +3445,9 @@ def _base_attributes(
     insert: Tuple[float, float],
     is_r12: bool,
     style_name: str,
+    aci_color: bool = False,
 ) -> Dict[str, Any]:
+    """``aci_color``: the drawing stores no true colour (R2000), so write ACI."""
     attribs: Dict[str, Any] = {
         "layer": layer_name,
         "rotation": float(getattr(text_item, "rotation", 0.0) or 0.0),
@@ -3460,9 +3462,21 @@ def _base_attributes(
         # Near-black neutral ink is written as exact black, as the vector
         # exporter does: LibreCAD draws only exact black in its foreground colour.
         fixed = bound_fill_backed_receipt(text_item)
-        attribs["true_color"] = rgb2int(tuple(fixed["delivered_rgb"]) if fixed else text_ink_rgb8(*rgb))
+        delivered = tuple(fixed["delivered_rgb"]) if fixed else text_ink_rgb8(*rgb)
+        if aci_color:
+            # A true colour is dropped when R2000 is saved, which changed the
+            # saved glyph block and sent every text item to a raster patch.
+            attribs["color"] = pre_r2004_aci(*delivered)
+        else:
+            attribs["true_color"] = rgb2int(delivered)
     attribs["style"] = style_name
     return attribs
+
+
+def _aci_color(msp: Any) -> bool:
+    """True when ``msp``'s drawing stores no true colour (R12 and R2000)."""
+
+    return not dxf_stores_true_color(msp.doc.dxfversion)
 
 
 def _source_rgb8(text_item: NormalizedText) -> Optional[Tuple[int, int, int]]:
@@ -4070,6 +4084,7 @@ def _attempt_labels(
             insert=insert,
             is_r12=is_r12,
             style_name=style_name,
+            aci_color=_aci_color(msp),
         )
         if native_weight is not None:
             attribs["lineweight"] = native_weight["native_text_lineweight"]
@@ -4349,6 +4364,7 @@ def _attempt_degraded_text(
                 insert=insert,
                 is_r12=is_r12,
                 style_name=style_name,
+                aci_color=_aci_color(msp),
             ),
         )
         handle = _handle(entity)
@@ -4476,6 +4492,7 @@ def _write_search_text_companion(
                 insert=insert,
                 is_r12=is_r12,
                 style_name=style_name,
+                aci_color=_aci_color(msp),
             ),
         )
         target_width, _width_source = _target_advance_width(text_item)
@@ -6417,6 +6434,7 @@ def _attempt_outline_entity(
                 insert=(0.0, 0.0),
                 is_r12=is_r12,
                 style_name="Standard",
+                aci_color=_aci_color(msp),
             )
             if is_r12:
                 r12_attribs, r12_evidence = _positioned_r12_color_contract(
@@ -6543,6 +6561,7 @@ def _attempt_outline_entity(
             insert=source_insert,
             is_r12=is_r12,
             style_name=style_name,
+            aci_color=_aci_color(msp),
         )
         source = msp.add_text(str(text_item.text), dxfattribs=attribs)
         source_handle = _handle(source)
@@ -6786,6 +6805,7 @@ def _attempt_outline_string(
             insert=(0.0, 0.0),
             is_r12=is_r12,
             style_name="Standard",
+            aci_color=_aci_color(msp),
         )
         outlines = _to_outline_entities(
             paths, is_r12=is_r12, attribs=_outline_attributes(attribs)
