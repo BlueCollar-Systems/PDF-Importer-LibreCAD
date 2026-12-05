@@ -9,6 +9,7 @@ in LibreCAD, AutoCAD, DraftSight, QCAD, and any DXF-compatible program.
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import sys
 import time
@@ -25,6 +26,9 @@ if _PROJECT_ROOT not in sys.path:
 
 # BCS-ARCH-001: four modes, one classmethod each. No preset map.
 DXF_VERSIONS = ("R12", "R2000", "R2004", "R2007", "R2010", "R2013", "R2018")
+
+# The same rule and words as the GUI and lcpdf-import.
+INVALID_SCALE_MESSAGE = "Scale must be a positive, finite number, such as 1.0 or 0.5."
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -165,6 +169,12 @@ def main(argv: list[str] | None = None) -> int:
         except ImportError as exc:
             print(f"GUI unavailable: {exc}", file=sys.stderr)
             return 1
+
+    # 0, negative, nan and inf used to fail deep in the import with a raw
+    # Python error (exit 3). Reject them up front, as a usage error.
+    if not math.isfinite(args.scale) or args.scale <= 0:
+        print(INVALID_SCALE_MESSAGE, file=sys.stderr)
+        return 2
 
     if not args.input:
         from pdfcadcore.cli_error_copy import cli_error
