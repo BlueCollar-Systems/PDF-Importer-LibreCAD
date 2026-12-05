@@ -134,7 +134,10 @@ def test_cli_missing_positional_pdf_fails_cleanly(
 ) -> None:
     monkeypatch.setattr(sys, "argv", ["lcpdf-import"])
     assert cli.main() == 1
-    assert capsys.readouterr().err.strip()
+    err = capsys.readouterr().err.strip()
+    assert "--preflight" in err
+    assert "--self-test" in err
+    assert "--gui" not in err
 
 
 # --- cli.py: cp1252-tolerant safe printing ------------------------------------

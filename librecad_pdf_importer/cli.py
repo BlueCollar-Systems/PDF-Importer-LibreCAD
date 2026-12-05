@@ -167,9 +167,7 @@ def _main() -> int:
         return 0
 
     if not args.pdf:
-        from pdfcadcore.cli_error_copy import cli_error
-
-        _print_stderr(cli_error("missing_input"))
+        _print_stderr("Error: input file path is required unless --preflight or --self-test is used.")
         return 1
 
     if args.scale is not None and (not math.isfinite(args.scale) or args.scale <= 0):
