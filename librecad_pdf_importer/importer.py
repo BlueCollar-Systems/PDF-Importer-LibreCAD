@@ -2,17 +2,21 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
+import os
 import re
 import sys
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import asdict as dataclass_asdict, dataclass, fields as dataclass_fields, is_dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from pdfcadcore.atomic_io import AtomicWriteError, _extended_path, _temporary_name
 from pdfcadcore.import_bounds import compute_import_bounds
 from pdfcadcore.import_config import ImportConfig
 from pdfcadcore.import_report import (
+    _require_finite_json_numbers,
     build_actual_text_entity_types,
     build_human_summary,
     build_import_report,
@@ -37,6 +41,183 @@ class ImportRun:
 
     def __exit__(self, _exc_type, _exc, _traceback) -> None:
         self.close()
+
+
+_LARGE_REPORT_COMPACT_ITEM_THRESHOLD = 1000
+_BULK_PER_CHAR_EVIDENCE_KEYS = frozenset(
+    {
+        "font_source_character_bindings",
+        "positioned_character_quads",
+        "positioned_pretranslation_character_quads",
+        "positioned_character_origins",
+        "positioned_pretranslation_character_origins",
+        "positioned_character_local_bboxes",
+        "positioned_character_rotations",
+        "positioned_character_text",
+        "positioned_source_glyph_ids",
+        "positioned_source_glyph_names",
+        "source_character_affine_metrics",
+        "glyph_definition_names",
+        "glyph_definition_geometry_sha256",
+        "local_only_diagnostics",
+    }
+)
+_SUPERSEDED_ATTEMPT_KEEP_EVIDENCE_KEYS = frozenset(
+    {
+        "source_font_name",
+        "resolved_font_family",
+        "font_exact_match",
+        "font_resolution_source",
+        "font_resolution_reason",
+        "font_source_sha256",
+        "font_asset_sha256",
+        "font_item_impossibility_proven",
+        "font_failure_proof_category",
+        "item_specific_proven_impossible",
+        "host_limit",
+        "page_number",
+        "importer_identity",
+        "fallback_authorized_for_this_item",
+        "parent_native_font_substituted",
+    }
+)
+
+
+def _compact_verified_text_delivery_item(item: Any) -> Any:
+    """Compact bulk per-character coordinate arrays on an already-verified item.
+
+    Only called on large multi-sheet reports for successful exports
+    (``terminal_failure is None`` and ``_result_status == "success"``) after
+    the DXF verification pass has already proved every serialized entity.
+    Unverified, failed, or raster items are returned untouched so full
+    diagnostic evidence is always preserved.
+    """
+    if (
+        not isinstance(item, dict)
+        or item.get("verified") is not True
+        or item.get("failure_reason")
+        or str(item.get("final_representation") or "").strip().lower() == "raster"
+    ):
+        return item
+    attempts = item.get("attempts")
+    if not isinstance(attempts, list) or not attempts:
+        return item
+    last_index = len(attempts) - 1
+    compacted_attempts = []
+    for index, attempt in enumerate(attempts):
+        if not isinstance(attempt, dict):
+            compacted_attempts.append(attempt)
+            continue
+        evidence = attempt.get("evidence")
+        if not isinstance(evidence, dict):
+            compacted_attempts.append(attempt)
+            continue
+        if index < last_index:
+            slim_evidence = {
+                k: v for k, v in evidence.items() if k in _SUPERSEDED_ATTEMPT_KEEP_EVIDENCE_KEYS
+            }
+            slim_evidence["evidence_compacted"] = True
+        else:
+            slim_evidence = {
+                k: v for k, v in evidence.items() if k not in _BULK_PER_CHAR_EVIDENCE_KEYS
+            }
+            if len(slim_evidence) < len(evidence):
+                slim_evidence["per_character_evidence_compacted"] = True
+        compacted_attempt = dict(attempt)
+        for dup_handle_key in (
+            "created_entity_handles",
+            "support_entity_handles",
+            "referenced_entity_handles",
+        ):
+            if isinstance(compacted_attempt.get(dup_handle_key), list):
+                compacted_attempt[f"{dup_handle_key}_count"] = len(
+                    compacted_attempt.pop(dup_handle_key)
+                )
+        compacted_attempt["evidence"] = slim_evidence
+        compacted_attempts.append(compacted_attempt)
+    compacted = dict(item)
+    compacted["attempts"] = compacted_attempts
+    search_text = compacted.get("search_text")
+    if isinstance(search_text, dict) and search_text.get("status") == "written":
+        compacted["search_text"] = {
+            k: search_text[k]
+            for k in ("status", "handle", "layer", "content", "verified")
+            if k in search_text
+        }
+    return compacted
+
+
+def _json_report_default(obj: Any) -> Any:
+    if is_dataclass(obj) and not isinstance(obj, type):
+        return dataclass_asdict(obj)
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
+
+
+def _write_import_report_json_streaming(
+    report: Any,
+    output_path: str | Path,
+    *,
+    compact: bool = False,
+) -> str:
+    """Stream-serialize ``report`` atomically with bounded memory and verify SHA-256."""
+    payload = {f.name: getattr(report, f.name) for f in dataclass_fields(report)}
+    _require_finite_json_numbers(payload)
+
+    encoder = json.JSONEncoder(
+        indent=None if compact else 2,
+        sort_keys=False,
+        allow_nan=False,
+        separators=(",", ":") if compact else None,
+        default=_json_report_default,
+    )
+
+    logical = Path(output_path)
+    target = _extended_path(logical)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise AtomicWriteError(
+            f"could not create directory for {logical}: {exc}"
+        ) from exc
+
+    temporary = target.with_name(_temporary_name(logical.name))
+    write_hash = hashlib.sha256()
+    try:
+        try:
+            with temporary.open("xb", buffering=1024 * 1024) as stream:
+                buf: list[bytes] = []
+                buffered_bytes = 0
+                for chunk in encoder.iterencode(payload):
+                    encoded = chunk.encode("utf-8")
+                    write_hash.update(encoded)
+                    buf.append(encoded)
+                    buffered_bytes += len(encoded)
+                    if buffered_bytes >= 262_144:
+                        stream.write(b"".join(buf))
+                        buf.clear()
+                        buffered_bytes = 0
+                buf.append(b"\n")
+                write_hash.update(b"\n")
+                stream.write(b"".join(buf))
+                buf.clear()
+                stream.flush()
+                os.fsync(stream.fileno())
+            expected_digest = write_hash.hexdigest()
+            verify_hash = hashlib.sha256()
+            with temporary.open("rb", buffering=1024 * 1024) as verify_stream:
+                for block in iter(lambda: verify_stream.read(1024 * 1024), b""):
+                    verify_hash.update(block)
+            if verify_hash.hexdigest() != expected_digest:
+                raise OSError(f"atomic write byte verification failed: {logical}")
+            temporary.replace(target)
+            return expected_digest
+        except OSError as exc:
+            raise AtomicWriteError(f"could not publish {logical}: {exc}") from exc
+    finally:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _pymupdf_version() -> str:
@@ -869,11 +1050,28 @@ def write_import_report(
         "note": "BOM row extraction from drawing text" if bootstrap_rows else "no BOM rows detected",
     }
 
-    report.write_json(output_path)
+    delivery_block = report.extra.get("text_representation_delivery")
+    compact_report = (
+        terminal_failure is None
+        and getattr(run.config, "_result_status", None) == "success"
+        and isinstance(delivery_block, dict)
+        and isinstance(delivery_block.get("items"), list)
+        and len(delivery_block["items"]) > _LARGE_REPORT_COMPACT_ITEM_THRESHOLD
+    )
+    if compact_report:
+        delivery_block = dict(delivery_block)
+        delivery_block["items"] = [
+            _compact_verified_text_delivery_item(item)
+            for item in delivery_block["items"]
+        ]
+        delivery_block["large_report_compacted"] = True
+        report.extra["text_representation_delivery"] = delivery_block
+
+    report_digest = _write_import_report_json_streaming(
+        report, output_path, compact=compact_report
+    )
     try:
-        import_build_stamp["report_sha256"] = hashlib.sha256(
-            Path(output_path).read_bytes()
-        ).hexdigest()
+        import_build_stamp["report_sha256"] = report_digest
         write_parts_bootstrap_sidecar(
             bootstrap_path,
             extraction.pdf_path,
