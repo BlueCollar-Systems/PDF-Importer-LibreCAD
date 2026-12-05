@@ -159,6 +159,7 @@ def test_large_report_compacts_verified_per_char_arrays_and_preserves_unverified
     config = ImportConfig.vector()
     config.import_text = True
     config.text_mode = "text"
+    config._result_status = "success"  # noqa: SLF001
     config._text_representation_deliveries = deliveries  # noqa: SLF001
     run = ImportRun(
         extraction=DocumentExtraction(str(pdf_path), pages=[page], requested_mode="vector"),
@@ -194,3 +195,167 @@ def test_large_report_compacts_verified_per_char_arrays_and_preserves_unverified
     assert failed_item["verified"] is False
     assert "positioned_character_quads" in failed_item["attempts"][-1]["evidence"]
     assert "native_lff_estimated_pen_envelope" in failed_item["attempts"][0]["evidence"]
+
+
+def test_large_failure_report_preserves_full_diagnostic_evidence(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "sample_fail.pdf"
+    pdf = fitz.open()
+    pdf.new_page(width=200, height=120)
+    pdf.save(str(pdf_path))
+    pdf.close()
+
+    total = _LARGE_REPORT_COMPACT_ITEM_THRESHOLD + 5
+    text_items = [
+        NormalizedText(i + 1, f"F{i}", f"F{i}", page_number=1) for i in range(total)
+    ]
+    deliveries = [
+        {
+            "source_id": f"text_span:1:{i + 1}",
+            "requested_representation": "text",
+            "final_representation": "glyphs",
+            # Mirrors pre-verify in-memory state when a post-write stop fires.
+            "verified": True,
+            "fallback_used": True,
+            "failure_reason": "",
+            "entity_handles": [f"{i + 100:X}"],
+            "attempts": [
+                {
+                    "attempted_representation": "text",
+                    "outcome": "impossible",
+                    "reason": "font_substituted",
+                    "evidence": {
+                        "font_exact_match": False,
+                        "native_lff_estimated_pen_envelope": [0, 0, 1, 1],
+                        "local_only_diagnostics": {"bulk": "diag"},
+                    },
+                },
+                {
+                    "attempted_representation": "glyphs",
+                    "outcome": "delivered",
+                    "reason": "",
+                    "created_entity_handles": [f"{i + 100:X}"],
+                    "support_entity_handles": [f"{i + 200:X}"],
+                    "referenced_entity_handles": [f"{i + 300:X}"],
+                    "evidence": {
+                        "font_exact_match": True,
+                        "font_source_sha256": "a" * 64,
+                        "positioned_character_quads": [[[0, 0], [1, 0], [1, 1], [0, 1]]],
+                    },
+                },
+            ],
+        }
+        for i in range(total)
+    ]
+
+    page = ExtractedPage(
+        page_data=PageData(page_number=1, width=200, height=120, text_items=text_items),
+        profile=SimpleNamespace(titleblock_likely=False),
+        resolved_mode="vector",
+    )
+
+    # Case 1: terminal_failure set (even if _result_status were left stale).
+    config_tf = ImportConfig.vector()
+    config_tf.import_text = True
+    config_tf.text_mode = "text"
+    config_tf._result_status = "failed"  # noqa: SLF001
+    config_tf._text_representation_deliveries = deliveries  # noqa: SLF001
+    run_tf = ImportRun(
+        extraction=DocumentExtraction(str(pdf_path), pages=[page], requested_mode="vector"),
+        config=config_tf,
+    )
+    fail_report_path = tmp_path / "large_failure_report.json"
+    write_import_report(
+        run_tf,
+        str(fail_report_path),
+        elapsed_ms=10.0,
+        terminal_failure={"code": "ImportStopped", "message": "post-write check failed"},
+    )
+    payload_tf = json.loads(fail_report_path.read_text(encoding="utf-8"))
+    td_tf = payload_tf["extra"]["text_representation_delivery"]
+    assert "large_report_compacted" not in td_tf
+    first_tf = td_tf["items"][0]
+    assert "positioned_character_quads" in first_tf["attempts"][-1]["evidence"]
+    assert first_tf["attempts"][-1]["created_entity_handles"] == ["64"]
+    assert first_tf["attempts"][-1]["support_entity_handles"] == ["C8"]
+    assert first_tf["attempts"][-1]["referenced_entity_handles"] == ["12C"]
+    assert "native_lff_estimated_pen_envelope" in first_tf["attempts"][0]["evidence"]
+
+    # Case 2: _result_status != "success" (e.g. pending_export) without terminal_failure.
+    config_pending = ImportConfig.vector()
+    config_pending.import_text = True
+    config_pending.text_mode = "text"
+    config_pending._result_status = "pending_export"  # noqa: SLF001
+    config_pending._text_representation_deliveries = deliveries  # noqa: SLF001
+    run_pending = ImportRun(
+        extraction=DocumentExtraction(str(pdf_path), pages=[page], requested_mode="vector"),
+        config=config_pending,
+    )
+    pending_report_path = tmp_path / "large_pending_report.json"
+    write_import_report(run_pending, str(pending_report_path), elapsed_ms=10.0)
+    payload_pending = json.loads(pending_report_path.read_text(encoding="utf-8"))
+    td_pending = payload_pending["extra"]["text_representation_delivery"]
+    assert "large_report_compacted" not in td_pending
+    assert "positioned_character_quads" in td_pending["items"][0]["attempts"][-1]["evidence"]
+
+
+def test_reduced_copy_unicode_whitespace_group_zero_stays_in_sync(tmp_path: Path) -> None:
+    dxf_path = tmp_path / "nbsp_code.dxf"
+    owner, keep, written = _make_dxf(dxf_path, line_count=20)
+    # Replace one group-0 code prefix with NBSP + "0" so Pass 1 and Pass 2
+    # must agree on Unicode whitespace stripping instead of desynchronizing.
+    text = dxf_path.read_text(encoding="utf-8")
+    target = "\n  0\nLINE\n"
+    if target not in text:
+        target = "\n0\nLINE\n"
+    assert target in text
+    dxf_path.write_text(text.replace(target, "\n\u00a00\nLINE\n", 1), encoding="utf-8")
+
+    reduced, dropped = exporter._reduced_verification_copy(dxf_path, set(keep), owner)
+    try:
+        assert dropped == 19
+        reopened = ezdxf.readfile(str(reduced))
+        assert len(reopened.modelspace()) + dropped == written
+    finally:
+        reduced.unlink(missing_ok=True)
+
+
+def test_export_releases_ezdxf_drawing_before_verification_reopen(tmp_path: Path) -> None:
+    import gc
+    from ezdxf.document import Drawing
+
+    pdf_path = tmp_path / "release_doc.pdf"
+    pdf = fitz.open()
+    page = pdf.new_page(width=200, height=120)
+    page.draw_line((10, 10), (100, 10))
+    page.insert_text((20, 40), "HELLO")
+    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 8, 8), 0)
+    pix.clear_with(128)
+    page.insert_image(fitz.Rect(120, 20, 160, 60), pixmap=pix)
+    pdf.save(str(pdf_path))
+    pdf.close()
+
+    from librecad_pdf_importer.importer import run_import
+
+    run = run_import(str(pdf_path), mode="vector")
+    out_dxf = tmp_path / "release_doc.dxf"
+    live_drawings_at_reopen: list[int] = []
+    real_reopen = exporter._reopen_candidate_for_verification
+
+    def _spy_reopen(*args, **kwargs):
+        gc.collect()
+        live_drawings_at_reopen.append(
+            sum(1 for obj in gc.get_objects() if isinstance(obj, Drawing))
+        )
+        return real_reopen(*args, **kwargs)
+
+    try:
+        with patch.object(exporter, "_reopen_candidate_for_verification", side_effect=_spy_reopen):
+            exporter.export_to_dxf(
+                run.extraction,
+                str(out_dxf),
+                exporter.DxfExportOptions(provenance_opts=run.config),
+            )
+    finally:
+        run.close()
+
+    assert live_drawings_at_reopen == [0]

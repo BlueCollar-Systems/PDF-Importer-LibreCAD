@@ -8,7 +8,7 @@ import os
 import re
 import sys
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, fields as dataclass_fields, replace
+from dataclasses import asdict as dataclass_asdict, dataclass, fields as dataclass_fields, is_dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -86,9 +86,11 @@ _SUPERSEDED_ATTEMPT_KEEP_EVIDENCE_KEYS = frozenset(
 def _compact_verified_text_delivery_item(item: Any) -> Any:
     """Compact bulk per-character coordinate arrays on an already-verified item.
 
-    Only called on large multi-sheet reports after the DXF verification pass has
-    already proved every serialized entity. Unverified, failed, or raster items
-    are returned untouched so full diagnostic evidence is always preserved.
+    Only called on large multi-sheet reports for successful exports
+    (``terminal_failure is None`` and ``_result_status == "success"``) after
+    the DXF verification pass has already proved every serialized entity.
+    Unverified, failed, or raster items are returned untouched so full
+    diagnostic evidence is always preserved.
     """
     if (
         not isinstance(item, dict)
@@ -145,6 +147,12 @@ def _compact_verified_text_delivery_item(item: Any) -> Any:
     return compacted
 
 
+def _json_report_default(obj: Any) -> Any:
+    if is_dataclass(obj) and not isinstance(obj, type):
+        return dataclass_asdict(obj)
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
+
+
 def _write_import_report_json_streaming(
     report: Any,
     output_path: str | Path,
@@ -160,6 +168,7 @@ def _write_import_report_json_streaming(
         sort_keys=False,
         allow_nan=False,
         separators=(",", ":") if compact else None,
+        default=_json_report_default,
     )
 
     logical = Path(output_path)
@@ -1043,7 +1052,9 @@ def write_import_report(
 
     delivery_block = report.extra.get("text_representation_delivery")
     compact_report = (
-        isinstance(delivery_block, dict)
+        terminal_failure is None
+        and getattr(run.config, "_result_status", None) == "success"
+        and isinstance(delivery_block, dict)
         and isinstance(delivery_block.get("items"), list)
         and len(delivery_block["items"]) > _LARGE_REPORT_COMPACT_ITEM_THRESHOLD
     )

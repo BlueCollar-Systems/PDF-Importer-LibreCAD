@@ -3235,21 +3235,38 @@ def _reduced_verification_copy(
     reduced = temp_output.with_name(temp_output.name + ".verify")
     rec_idx = -1
     keep_current = True
-    with (
-        temp_output.open("rb", buffering=1024 * 1024) as src,
-        reduced.open("wb", buffering=1024 * 1024) as dst,
-    ):
-        while True:
-            raw_code = src.readline()
-            if not raw_code:
-                break
-            raw_value = src.readline()
-            if raw_code.strip() == b"0":
-                rec_idx += 1
-                keep_current = rec_idx not in leave_out
-            if keep_current:
-                dst.write(raw_code)
-                dst.write(raw_value)
+    pass2_code_cache: Dict[bytes, bool] = {}
+    try:
+        with (
+            temp_output.open("rb", buffering=1024 * 1024) as src,
+            reduced.open("wb", buffering=1024 * 1024) as dst,
+        ):
+            while True:
+                raw_code = src.readline()
+                if not raw_code:
+                    break
+                raw_value = src.readline()
+                is_group_zero = pass2_code_cache.get(raw_code)
+                if is_group_zero is None:
+                    is_group_zero = raw_code.decode("utf-8", errors="strict").strip() == "0"
+                    pass2_code_cache[raw_code] = is_group_zero
+                if is_group_zero:
+                    rec_idx += 1
+                    keep_current = rec_idx not in leave_out
+                if keep_current:
+                    dst.write(raw_code)
+                    dst.write(raw_value)
+        if rec_idx != record_index:
+            raise _ReducedCopyUnavailable(
+                "streaming verification pass record count diverged "
+                f"({rec_idx} != {record_index})"
+            )
+    except BaseException:
+        try:
+            reduced.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     return reduced, len(leave_out)
 
 
@@ -6253,8 +6270,18 @@ def _export_to_dxf_impl(
         # not hold two full documents in RAM simultaneously.
         doc = None  # type: ignore[assignment]
         msp = None  # type: ignore[assignment]
+        image_def_cache.clear()
         pending_raster_assets.clear()
         source_paint_keys.clear()
+        entity = None
+        entities = None
+        final_entities = None
+        image = None
+        image_def = None
+        native_line = None
+        ordered_entities = None
+        stale = None
+        record_primitive_entities = None
         gc.collect()
         # Re-open the exact candidate before it can replace a prior good DXF.
         # Every record the verification inspects is re-read from the written
