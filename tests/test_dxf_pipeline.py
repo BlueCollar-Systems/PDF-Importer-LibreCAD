@@ -1807,7 +1807,9 @@ class TestDxfPipeline(unittest.TestCase):
         self.assertIsNotNone(page1_y)
         self.assertIsNotNone(page2_y)
         expected_page1_y = float(page1_line.points[0][1])
-        expected_page2_y = float(page2_line.points[0][1] - (page1.height * 1.2))
+        # Page 2's top sits 20% of page 1's height below page 1's bottom (y=0),
+        # so page 2's origin shifts down by page2.height + 0.2 * page1.height.
+        expected_page2_y = float(page2_line.points[0][1] - (page2.height + page1.height * 0.2))
         self.assertAlmostEqual(page1_y, expected_page1_y, delta=0.1)
         self.assertAlmostEqual(page2_y, expected_page2_y, delta=0.1)
 
