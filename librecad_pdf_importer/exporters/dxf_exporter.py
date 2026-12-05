@@ -44,6 +44,7 @@ from ..core.document import (
     host_clip_fill_issue,
 )
 
+from pdfcadcore.import_bounds import compute_import_bounds
 from pdfcadcore.import_config import ImportConfig
 from pdfcadcore.embedded_fonts import source_control_zero_ink_proof
 from ..dxf_framing import frame_modelspace, sheet_bounds
@@ -5054,8 +5055,8 @@ def _export_to_dxf_impl(
     dash_cache: Dict[str, str] = {}
     image_def_cache: Dict[str, object] = {}
 
-    # Multi-page placement offset.
-    _stack_offset_y = 0.0
+    # Multi-page placement offset (tracks upper edge available for the next page).
+    _next_page_top: Optional[float] = None
     arrangement = (opts.page_arrangement or "spread").strip().lower()
     if arrangement not in {"spread", "compact", "touch", "overlay"}:
         arrangement = "spread"
@@ -5070,13 +5071,16 @@ def _export_to_dxf_impl(
     frame_min_y = float("inf")
     frame_max_x = float("-inf")
     frame_max_y = float("-inf")
+    page_drawn_min_y = float("inf")
 
     def _track_xy(x: float, y: float) -> None:
-        nonlocal min_x, min_y, max_x, max_y
+        nonlocal min_x, min_y, max_x, max_y, page_drawn_min_y
         if x < min_x:
             min_x = x
         if y < min_y:
             min_y = y
+        if y < page_drawn_min_y:
+            page_drawn_min_y = y
         if x > max_x:
             max_x = x
         if y > max_y:
@@ -5115,8 +5119,14 @@ def _export_to_dxf_impl(
             f"Building source page {page.page_data.page_number} "
             f"({page_position}/{len(extraction.pages)})",
         )
-        # Apply page stacking offset to all coordinates
-        dy = _stack_offset_y
+        # Place this page strictly below the previous page's bottom + gap using
+        # this page's own upper extent so mixed sheet sizes never overlap.
+        page_local_min_y, page_local_max_y = _page_local_y_span(page)
+        if arrangement == "overlay" or _next_page_top is None:
+            dy = 0.0
+        else:
+            dy = _next_page_top - page_local_max_y
+        page_drawn_min_y = float("inf")
         page_w = float(page.page_data.width or 0.0)
         page_h = float(page.page_data.height or 0.0)
         # Seed extents from the page frame so host auto-fit still works even
@@ -6059,10 +6069,9 @@ def _export_to_dxf_impl(
             entity_count += 1
             image_count += 1
 
-        # Advance page placement offset for the next page.
+        # Advance next available top edge below this page's lowest content.
         if capsule_ids_delivered != set(capsules_by_id):
             raise RuntimeError('Source stroke ink was not completely delivered')
-        page_step = _page_stack_step(page.page_data.height, arrangement, gap_ratio)
         if paint_order is None:
             for entity in msp.entity_space.entities[page_entity_start:]:
                 source_paint_keys[str(entity.dxf.handle)] = (page_position, 0)
@@ -6086,7 +6095,16 @@ def _export_to_dxf_impl(
             for handle in page_raster_handles:
                 source_paint_keys[str(handle)] = (page_position, max_key+len(final_paints)+1)
             has_source_image_order = True
-        _stack_offset_y -= page_step
+        if arrangement != "overlay":
+            actual_bottom = page_local_min_y + dy
+            if math.isfinite(page_drawn_min_y) and page_drawn_min_y < actual_bottom:
+                actual_bottom = page_drawn_min_y
+            span_h = max(
+                1.0,
+                float(page.page_data.height or 0.0),
+                (page_local_max_y + dy) - actual_bottom,
+            )
+            _next_page_top = actual_bottom - _page_stack_gap(span_h, arrangement, gap_ratio)
 
     _write_search_text_companions(
         doc, msp, pending_search_text, opts=opts, is_r12=is_r12,
@@ -6445,15 +6463,38 @@ def _normalize_dxf_version(raw: str) -> str:
     return normalized if normalized in allowed else "R2018"
 
 
-def _page_stack_step(page_height: float, arrangement: str, gap_ratio: float) -> float:
+def _page_local_y_span(page) -> Tuple[float, float]:
+    """Return unshifted (min_y, max_y) covering a page's frame and visible content."""
+    page_data = page.page_data
+    page_h = max(0.0, float(page_data.height or 0.0))
+    lo = 0.0
+    hi = page_h
+    bounds = compute_import_bounds(
+        page_data,
+        include_page_frame=True,
+        apply_padding=False,
+    )
+    if bounds is not None:
+        if math.isfinite(bounds.min_y):
+            lo = min(lo, float(bounds.min_y))
+        if math.isfinite(bounds.max_y):
+            hi = max(hi, float(bounds.max_y))
+    for placement in getattr(page, "images", ()) or ():
+        corners = _placement_outline_corners(placement, 0.0)
+        if corners:
+            for _x, y in corners:
+                lo = min(lo, y)
+                hi = max(hi, y)
+    return lo, max(hi, lo)
+
+
+def _page_stack_gap(page_height: float, arrangement: str, gap_ratio: float) -> float:
     h = max(1.0, float(page_height or 0.0))
-    if arrangement == "overlay":
+    if arrangement in {"overlay", "touch"}:
         return 0.0
-    if arrangement == "touch":
-        return h
     if arrangement == "compact":
-        return h * (1.0 + max(0.0, gap_ratio))
-    return h * 1.2
+        return h * max(0.0, gap_ratio)
+    return h * 0.2
 
 
 def _sanitize_layer(name: str) -> str:
