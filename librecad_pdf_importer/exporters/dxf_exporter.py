@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 import copy
+import gc
 import hashlib
 import json
 import math
@@ -3085,6 +3086,39 @@ class _DxfRecordIndex:
         destination.write_bytes("".join(self.record_text(record) for record in records).encode("utf-8"))
 
 
+def _iter_dxf_pairs_streaming(path: Path) -> Iterable[Tuple[str, str]]:
+    """Stream validated ``(code, value)`` pairs from a UTF-8 DXF with bounded memory."""
+
+    code_cache: Dict[bytes, str] = {}
+    saw_any = False
+    with path.open("rb", buffering=1024 * 1024) as stream:
+        while True:
+            raw_code = stream.readline()
+            if not raw_code:
+                break
+            raw_value = stream.readline()
+            if not raw_value:
+                raise _ReducedCopyUnavailable("odd line count")
+            code = code_cache.get(raw_code)
+            if code is None:
+                decoded_code = raw_code.decode("utf-8", errors="strict")
+                normalized = decoded_code.rstrip("\r\n").strip()
+                if not normalized.lstrip("-").isdigit():
+                    raise _ReducedCopyUnavailable(
+                        f"non-numeric group code {normalized!r}"
+                    )
+                code_cache[raw_code] = normalized
+                code = normalized
+            if not saw_any:
+                saw_any = True
+                if code != "0":
+                    raise _ReducedCopyUnavailable("file does not open with a group-0 tag")
+            value = raw_value.decode("utf-8", errors="strict").rstrip("\r\n")
+            yield code, value
+    if not saw_any:
+        raise _ReducedCopyUnavailable("file does not open with a group-0 tag")
+
+
 def _reduced_verification_copy(
     temp_output: Path,
     keep_handles: set[str],
@@ -3100,68 +3134,85 @@ def _reduced_verification_copy(
     every entity in the file and an owner equal to the modelspace block record,
     so the verification that follows still runs on the exact serialized bytes of
     everything it inspects.  The redraw order (SORTENTSTABLE) is copied verbatim
-    and every entity it names must have been written.  Returns the reduced path
-    and the number of entities left out so the caller can prove
-    ``kept + left out == entities written``.
+    and every entity it names must have been written.  Uses two streaming passes
+    over ``temp_output`` so large multi-sheet DXFs do not load the entire file
+    into RAM.  Returns the reduced path and the number of entities left out so
+    the caller can prove ``kept + left out == entities written``.
     """
 
-    index = _DxfRecordIndex(temp_output.read_bytes().decode("utf-8", errors="strict"))
     keep = {str(handle).upper() for handle in keep_handles if str(handle)}
     owner = str(modelspace_owner_handle).upper()
-    codes = index.codes
-    values = index.values
-    starts = index.starts
-    pair_count = len(codes)
 
-    # One pass: section layout, the handle census over every ENTITIES record
-    # (bulk or not, so a bulk record sharing a handle with any other entity is
-    # refused instead of left out), and the redraw-order references.
+    # Pass 1: streaming section layout, full ENTITIES handle census, and
+    # redraw-order references without retaining full file lines in memory.
     candidates: List[Tuple[int, str, str, bool]] = []  # record, type, handle, owner ok
     current_section: Optional[str] = None
     seen_handles: Dict[str, int] = {}
     sort_references: List[str] = []
-    for record in range(len(starts)):
-        start = starts[record]
-        type_name = values[start].rstrip("\r").strip()
-        if type_name == "SECTION":
-            names = index.record_values(record, "2")
-            current_section = names[0].strip() if names else None
-            continue
-        if type_name == "ENDSEC":
+
+    record_index = -1
+    rec_type = ""
+    rec_section_name: Optional[str] = None
+    rec_handles: List[str] = []
+    rec_owners: List[str] = []
+
+    def _finalize_record() -> None:
+        nonlocal current_section
+        if record_index < 0:
+            return
+        if rec_type == "SECTION":
+            current_section = rec_section_name
+            return
+        if rec_type == "ENDSEC":
             current_section = None
+            return
+        if rec_type == "SORTENTSTABLE":
+            return
+        if current_section != "ENTITIES":
+            return
+        handle_count = len(rec_handles)
+        if rec_type not in _REDUCIBLE_BULK_TYPES or handle_count != 1:
+            for handle in rec_handles:
+                seen_handles[handle] = seen_handles.get(handle, 0) + 1
+            if rec_type in _REDUCIBLE_BULK_TYPES:
+                raise RuntimeError(
+                    f"serialized DXF candidate {rec_type} record has {handle_count} handle tags"
+                )
+            return
+        handle = rec_handles[0]
+        if not _DXF_HANDLE_VALUE.match(handle):
+            raise RuntimeError(
+                f"serialized DXF candidate {rec_type} record has a malformed handle {handle!r}"
+            )
+        seen_handles[handle] = seen_handles.get(handle, 0) + 1
+        owner_ok = len(rec_owners) == 1 and rec_owners[0] == owner
+        candidates.append((record_index, rec_type, handle, owner_ok))
+
+    for code, value in _iter_dxf_pairs_streaming(temp_output):
+        if code == "0":
+            _finalize_record()
+            record_index += 1
+            rec_type = value.strip()
+            rec_section_name = None
+            rec_handles = []
+            rec_owners = []
             continue
-        if type_name == "SORTENTSTABLE":
+        if rec_type == "SECTION":
+            if code == "2" and rec_section_name is None:
+                rec_section_name = value.strip()
+        elif rec_type == "SORTENTSTABLE":
             # The redraw order lists every modelspace entity when a page carries
             # images.  Nothing in the verification reads it back and ezdxf does
             # not audit it, so its entries do not decide what is kept; they are
             # checked below to resolve to an entity that was written.
-            sort_references.extend(value.strip().upper() for value in index.record_values(record, "331"))
-            continue
-        if current_section != "ENTITIES":
-            continue
-        end = starts[record + 1] if record + 1 < len(starts) else pair_count
-        sub = codes[start + 1 : end]
-        handle_count = sub.count("5")
-        if type_name not in _REDUCIBLE_BULK_TYPES or handle_count != 1:
-            for handle in index.record_values(record, "5"):
-                handle = handle.strip().upper()
-                seen_handles[handle] = seen_handles.get(handle, 0) + 1
-            if type_name in _REDUCIBLE_BULK_TYPES:
-                raise RuntimeError(
-                    f"serialized DXF candidate {type_name} record has {handle_count} handle tags"
-                )
-            continue
-        handle = values[start + 1 + sub.index("5")].rstrip("\r").strip().upper()
-        if not _DXF_HANDLE_VALUE.match(handle):
-            raise RuntimeError(
-                f"serialized DXF candidate {type_name} record has a malformed handle {handle!r}"
-            )
-        seen_handles[handle] = seen_handles.get(handle, 0) + 1
-        owner_ok = (
-            sub.count("330") == 1
-            and values[start + 1 + sub.index("330")].rstrip("\r").strip().upper() == owner
-        )
-        candidates.append((record, type_name, handle, owner_ok))
+            if code == "331":
+                sort_references.append(value.strip().upper())
+        elif current_section == "ENTITIES":
+            if code == "5":
+                rec_handles.append(value.strip().upper())
+            elif code == "330":
+                rec_owners.append(value.strip().upper())
+    _finalize_record()
 
     missing_sort_targets = [handle for handle in sort_references if handle not in seen_handles]
     if missing_sort_targets:
@@ -3178,10 +3229,26 @@ def _reduced_verification_copy(
             )
         if owner_ok and handle not in keep:
             leave_out.add(record)
+
+    # Pass 2: stream verbatim bytes for every kept record directly to disk.
     reduced = temp_output.with_name(temp_output.name + ".verify")
-    index.write_records(
-        [record for record in range(len(starts)) if record not in leave_out], reduced
-    )
+    rec_idx = -1
+    keep_current = True
+    with (
+        temp_output.open("rb", buffering=1024 * 1024) as src,
+        reduced.open("wb", buffering=1024 * 1024) as dst,
+    ):
+        while True:
+            raw_code = src.readline()
+            if not raw_code:
+                break
+            raw_value = src.readline()
+            if raw_code.strip() == b"0":
+                rec_idx += 1
+                keep_current = rec_idx not in leave_out
+            if keep_current:
+                dst.write(raw_code)
+                dst.write(raw_value)
     return reduced, len(leave_out)
 
 
@@ -3237,15 +3304,16 @@ def _reopen_candidate_for_verification(
 def _scan_asset_reference_paths(output: Path) -> Tuple[List[str], List[str]]:
     """Return (IMAGEDEF filenames, STYLE fonts) from a DXF without loading it."""
 
-    index = _DxfRecordIndex(output.read_bytes().decode("utf-8", errors="strict"))
     image_paths: List[str] = []
     fonts: List[str] = []
-    for record in range(len(index)):
-        type_name = index.record_type(record)
-        if type_name == "IMAGEDEF":
-            image_paths.extend(index.record_values(record, "1"))
-        elif type_name == "STYLE":
-            fonts.extend(font for font in index.record_values(record, "3") if font.strip())
+    rec_type = ""
+    for code, value in _iter_dxf_pairs_streaming(output):
+        if code == "0":
+            rec_type = value.strip()
+        elif rec_type == "IMAGEDEF" and code == "1":
+            image_paths.append(value)
+        elif rec_type == "STYLE" and code == "3" and value.strip():
+            fonts.append(value)
     return image_paths, fonts
 
 
@@ -6147,6 +6215,8 @@ def _export_to_dxf_impl(
             )
         )
         entities_written = len(msp)
+        layer_count = len(doc.layers)
+        modelspace_owner_handle = str(msp.block_record.dxf.handle)
         if publication_guard:
             publication_guard()
         if output_must_not_exist:
@@ -6160,6 +6230,14 @@ def _export_to_dxf_impl(
             verify_serialized_image_paint_order(
                 temp_output, [str(entity.dxf.handle) for entity in msp],
             )
+        # Release the in-memory ezdxf Drawing and staging buffers before
+        # reopening the serialized candidate so large multi-sheet exports do
+        # not hold two full documents in RAM simultaneously.
+        doc = None  # type: ignore[assignment]
+        msp = None  # type: ignore[assignment]
+        pending_raster_assets.clear()
+        source_paint_keys.clear()
+        gc.collect()
         # Re-open the exact candidate before it can replace a prior good DXF.
         # Every record the verification inspects is re-read from the written
         # bytes; bulk geometry it never inspects is syntax-checked in a
@@ -6170,7 +6248,7 @@ def _export_to_dxf_impl(
                 text_deliveries, serialized_image_expectations
             ) | final_paint_stroke_handles | {row['handle'] for row in capsule_expectations}
               | {row['centerline']['handle'] for row in capsule_expectations},
-            modelspace_owner_handle=str(msp.block_record.dxf.handle),
+            modelspace_owner_handle=modelspace_owner_handle,
             entities_written=entities_written,
         )
         if auditor.has_errors:
@@ -6200,6 +6278,9 @@ def _export_to_dxf_impl(
         verify_capsules(candidate, capsule_expectations)
         from .nontext_composite import verify_display_metadata
         verify_display_metadata(candidate, composite_expectations)
+        candidate = None
+        auditor = None
+        gc.collect()
         if (capsule_records or source_fill_receipts_present or original_control_anchors) and _file_sha256(source_pdf) != source_pdf_sha256:
             raise RuntimeError('Original PDF changed during source paint export')
         if publication_guard:
@@ -6265,7 +6346,7 @@ def _export_to_dxf_impl(
     return DxfExportResult(
         output_path=str(output),
         entity_count=entity_count,
-        layer_count=len(doc.layers),
+        layer_count=layer_count,
         image_count=image_count,
         text_fallbacks=[dict(item) for item in text_fallbacks],
         delivered_text_entity_counts=dict(delivered_text_entity_counts),
