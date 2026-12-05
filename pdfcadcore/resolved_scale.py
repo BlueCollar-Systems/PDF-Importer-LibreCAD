@@ -21,7 +21,7 @@ _ARCH_SCALE = re.compile(
 _RATIO_SCALE = re.compile(r"\b(\d+)\s*:\s*(\d+)\b")
 _SPACING_EQUATION = re.compile(
     r"\(?(?<!\w)\d+(?:\.\d+)?\)?\s*"
-    r"(?:[A-Z][A-Z.]*\s*){0,3}?"
+    r"(?:[A-Z][A-Z.]*(?![A-Z.])\s*){0,3}?"
     r"(?:@|[xX\u00D7])\s*"
     r"[\d\s./\-'\u2032\"\u2033]*=\s*[^\s,;)]+(?:\s+\d+\s*/\s*\d+\s*[\"\u2033'\u2032]?)?",
     re.I,
