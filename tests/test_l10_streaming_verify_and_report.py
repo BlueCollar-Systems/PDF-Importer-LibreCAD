@@ -321,7 +321,7 @@ def test_reduced_copy_unicode_whitespace_group_zero_stays_in_sync(tmp_path: Path
 
 def test_export_releases_ezdxf_drawing_before_verification_reopen(tmp_path: Path) -> None:
     import gc
-    from ezdxf.document import Drawing
+    import weakref
 
     pdf_path = tmp_path / "release_doc.pdf"
     pdf = fitz.open()
@@ -338,18 +338,26 @@ def test_export_releases_ezdxf_drawing_before_verification_reopen(tmp_path: Path
 
     run = run_import(str(pdf_path), mode="vector")
     out_dxf = tmp_path / "release_doc.dxf"
-    live_drawings_at_reopen: list[int] = []
+    created_drawings: list[weakref.ReferenceType] = []
+    alive_at_reopen: list[int] = []
+    real_new = ezdxf.new
     real_reopen = exporter._reopen_candidate_for_verification
+
+    def _spy_new(*args, **kwargs):
+        drawing = real_new(*args, **kwargs)
+        created_drawings.append(weakref.ref(drawing))
+        return drawing
 
     def _spy_reopen(*args, **kwargs):
         gc.collect()
-        live_drawings_at_reopen.append(
-            sum(1 for obj in gc.get_objects() if isinstance(obj, Drawing))
-        )
+        alive_at_reopen.append(sum(1 for ref in created_drawings if ref() is not None))
         return real_reopen(*args, **kwargs)
 
     try:
-        with patch.object(exporter, "_reopen_candidate_for_verification", side_effect=_spy_reopen):
+        with (
+            patch.object(ezdxf, "new", side_effect=_spy_new),
+            patch.object(exporter, "_reopen_candidate_for_verification", side_effect=_spy_reopen),
+        ):
             exporter.export_to_dxf(
                 run.extraction,
                 str(out_dxf),
@@ -358,4 +366,5 @@ def test_export_releases_ezdxf_drawing_before_verification_reopen(tmp_path: Path
     finally:
         run.close()
 
-    assert live_drawings_at_reopen == [0]
+    assert len(created_drawings) >= 1
+    assert alive_at_reopen == [0]
