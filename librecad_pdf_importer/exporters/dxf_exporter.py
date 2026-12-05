@@ -1269,6 +1269,7 @@ def degraded_text_items(
                 "reason_code": str(item.get("fallback_reason_code") or ""),
                 "proof_class": str(item.get("proof_class") or ""),
                 "delivered": delivered(item),
+                **({"raster_image_reopened": True} if item.get("raster_image_reopened") is True else {}),
                 **no_visible_ink(item),
             }
             for item in records[: max(0, int(limit))]
@@ -1397,6 +1398,8 @@ def degraded_text_item_lines(
                 # The raster rung made no patch: never call that a delivered patch.
                 "the source item has no visible ink, so nothing was drawn"
                 if item.get("no_visible_ink") is True
+                else "raster image and placement checked in the DXF, with the requested text still unverified"
+                if item.get("raster_image_reopened") is True
                 else outcomes.get(str(item.get("delivered")), "not delivered")
             ),
         )
@@ -2712,6 +2715,10 @@ def _verify_serialized_text_deliveries(
                 raise RuntimeError(
                     f"serialized text delivery {source_id}: raster asset binding changed"
                 )
+            # The IMAGE, file hash and placement survived serialization. A
+            # failed request for editable text or outlines remains unverified.
+            if degraded:
+                delivery["raster_image_reopened"] = True
         else:
             evidence = dict(final_attempt.get("evidence") or {})
             if evidence.get("font_asset_id") and evidence.get("font_exact_match") is True:
