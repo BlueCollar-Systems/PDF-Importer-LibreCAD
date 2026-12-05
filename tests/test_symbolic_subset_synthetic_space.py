@@ -223,3 +223,76 @@ def test_cmapless_subset_visible_or_unobserved_space_cannot_certify_inferred_spa
         assert failure.reason == "synthetic_space_zero_ink_unverified"
     finally:
         pdf.close()
+
+
+@pytest.mark.parametrize("map_to_visible", [True, False])
+def test_cmapless_non_identity_cid_to_gid_map_respects_mapped_glyph_visibility(
+    deterministic_exact_font, map_to_visible
+):
+    import struct
+
+    font = TTFont(deterministic_exact_font)
+    cmap = font.getBestCmap()
+    space_gid = font.getGlyphID(cmap[32])
+    visible_gid = font.getGlyphID(cmap[ord("A")])
+    glyph_count = len(font.getGlyphOrder())
+    original = BytesIO()
+    font.save(original)
+    font.close()
+
+    pdf = fitz.open()
+    page = pdf.new_page(width=240, height=160)
+    page.insert_font(fontname="F1", fontbuffer=original.getvalue())
+    page.insert_text((20, 40), "A B", fontname="F1", fontsize=12)
+    page.insert_text((20, 80), "A", fontname="F1", fontsize=12)
+    page.insert_text((33, 80), "B", fontname="F1", fontsize=12)
+
+    stripped = TTFont(BytesIO(original.getvalue()))
+    del stripped["cmap"]
+    stripped["post"].formatType = 3.0
+    cmapless = BytesIO()
+    stripped.save(cmapless)
+    stripped.close()
+    stream_xrefs = [int(pdf.xref_get_key(xref, "FontFile2")[1].split()[0])
+                    for xref in range(1, pdf.xref_length())
+                    if pdf.xref_get_key(xref, "FontFile2")[0] == "xref"]
+    pdf.update_stream(stream_xrefs[0], cmapless.getvalue())
+
+    cid_xrefs = [xref for xref in range(1, pdf.xref_length())
+                 if pdf.xref_get_key(xref, "Subtype")[1] == "/CIDFontType2"]
+    mapping = list(range(glyph_count))
+    if map_to_visible:
+        mapping[space_gid] = visible_gid
+    map_xref = pdf.get_new_xref()
+    pdf.update_object(map_xref, "<<>>")
+    pdf.update_stream(map_xref, b"".join(struct.pack(">H", g) for g in mapping))
+    pdf.xref_set_key(cid_xrefs[0], "CIDToGIDMap", f"{map_xref} 0 R")
+
+    reopened = fitz.open(stream=pdf.tobytes(), filetype="pdf")
+    pdf.close()
+    try:
+        catalog, span = prepared_catalog(reopened)
+        bound, failure = catalog.resolve_span(span["font"], span["chars"])
+        if map_to_visible:
+            assert bound is None
+            assert failure.reason == "synthetic_space_zero_ink_unverified"
+        else:
+            assert failure is None
+            assert bound is not None
+            assert bound.observed_source_space_glyph_id == space_gid
+    finally:
+        reopened.close()
+
+
+def test_malformed_cmapless_font_bytes_return_false_without_raising(deterministic_exact_font):
+    pdf, space_id = cmapless_subset_pdf(deterministic_exact_font)
+    try:
+        catalog, _span = prepared_catalog(pdf)
+        asset = catalog._candidates[0]
+        corrupted = b"\x00\x01\x00\x00\x00\x01" + b"\x00" * 16  # truncated SFNT header, no cmap
+        corrupted_sha = sha256(corrupted).hexdigest()
+        catalog._source_space_glyph_ids = MappingProxyType({corrupted_sha: space_id})
+        bad_asset = replace(asset, source_bytes=corrupted, source_sha256=corrupted_sha)
+        assert catalog._original_space_is_empty(bad_asset) is False
+    finally:
+        pdf.close()

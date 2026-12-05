@@ -7,7 +7,7 @@
   "dimension_parser.py": "a8a5b53d5a10a07b3fafe6683d832f7d0bfbbff74e11ba7d31b9fb3581066989",
   "document_profiler.py": "3f6d00d442c4a9a60103db2d15a082b85c44e840ce0614d9452869373a76962a",
   "drawing_clips.py": "cfb057d61870553b483e4a29459055cfd56c31868b696a0cf2ca8b871498ded3",
-  "embedded_fonts.py": "76a6fcd724d5d00bf03407e0bb2a21900695b50fdf6d50eb0664c0af56502602",
+  "embedded_fonts.py": "8756731cbf16769415328c100c749fe355f98a59c868ee6c6ae42abf7e840280",
   "fitz_loader.py": "d0b37e5732b8f125e3b6d32140f6d6ddf4bd3340f628c0a22b2b7a657be90bce",
   "generic_classifier.py": "fa2a97506db43b13ef60bab4244a05ab3dd0263f9ab90807e503bd962972d2cc",
   "generic_recognizer.py": "5be71ca54023f7c049932c83453dc842a390509e23972762e3a37c4f7d134501",
@@ -27,7 +27,7 @@
   "qa_report.py": "6031294ca8c18676d533f2eb6821bb0f76e0660b126149e3a7506ccf11b72aea",
   "recognition.py": "f0bb9961d71056d3dc60d8318405a3068b73a421f1996c5148be5579bc7fde27",
   "regions.py": "7d34300ece54e9a3bf50ae54a76e34addc6b41299c6777929f8ccac4b3958f64",
-  "resolved_scale.py": "51c2de2731291279bb2af0cc8a141ecff61d6fd279e409dee77b6c2565affdcc",
+  "resolved_scale.py": "36c83fdb9051d56000aefcf5fb33c8e87fb7325c1d0110bacf248b3f3d5fd4b1",
   "section_outlines.py": "688e02dc9c7c5ff748caff7bef6703317bd8634c3af814ed20228c803116f17e",
   "semantic_members.py": "32d5f1d5f4f1946eea4dce0924e3cdfe53c95244d5a0792ab8217c84c36148c9",
   "source_provenance.py": "0cf52cf979b24d64360dbbee5aa65e3ddd0a01c2a48a2a01d50be366c74d4ca6",
@@ -37,5 +37,5 @@
   "validation.py": "0510e4367e8fd4214e2ea3d42e933e60e8b33961eeb1ecda5125728e80fd7142",
   "visual_semantics.py": "d57393c2e6a2cdc932c9ba19e2f810d9bbbd46b6192699742c1036e35bf01344",
   "repo_context_builder_core.py": "f3c6d5abbfa8d422a2562c1a645548fee9330290307edf02c7f10deb38daceb4",
-  "pdfcadcore_sync_check.py": "7d7c13b6c0c7f47a7defc3f48690faa616171d0d5818de58fd985e1f8a9e6a99"
+  "pdfcadcore_sync_check.py": "5cc869be9ba70af23b79e879f2095aed6887800041634ceb046bbfdd8574dc7d"
 }

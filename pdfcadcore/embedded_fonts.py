@@ -891,9 +891,12 @@ class EmbeddedFontCatalog:
         if key not in self._empty_space_proofs:
             verified = False
             try:
-                from fontTools.ttLib import TTFont
+                from fontTools.ttLib import TTFont, TTLibError
                 from fontTools.pens.boundsPen import BoundsPen
-
+            except ImportError:
+                self._empty_space_proofs[key] = False
+                return False
+            try:
                 if _digest(asset.source_bytes) != digest:
                     self._empty_space_proofs[key] = False
                     return False
@@ -927,8 +930,9 @@ class EmbeddedFontCatalog:
                     # repaired cmap, family name, or synthetic spacing flag as
                     # that identity proof.
                     verified = self._observed_source_space_is_empty(asset)
-            except (AssertionError, AttributeError, ImportError, KeyError, OSError,
-                    RuntimeError, TypeError, ValueError, struct.error):
+            except (AssertionError, AttributeError, EOFError, ImportError, IndexError,
+                    KeyError, OSError, RuntimeError, TTLibError, TypeError, ValueError,
+                    struct.error):
                 pass
             self._empty_space_proofs[key] = verified
         return self._empty_space_proofs[key]
