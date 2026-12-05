@@ -325,7 +325,7 @@ def _apply_dxf_framing(
     """Set $EXTMIN/$EXTMAX, limits, and modelspace VPORT for host auto-fit."""
     merged: ImportBounds | None = None
     offsets = _compute_page_stack_offsets(pages_data, stack_multiplier=stack_multiplier)
-    for page, stack_y in zip(pages_data, offsets):
+    for page, stack_y in zip(pages_data, offsets, strict=True):
         page_bounds = compute_import_bounds(
             page,
             include_page_frame=True,
@@ -458,7 +458,7 @@ def build_dxf(
     _STACK_MULTIPLIER = 1.2  # 20% gap between pages
     _page_offsets = _compute_page_stack_offsets(pages_data, stack_multiplier=_STACK_MULTIPLIER)
 
-    for page, dy in zip(pages_data, _page_offsets):
+    for page, dy in zip(pages_data, _page_offsets, strict=True):
         page_layer = _safe_layer_name(f"Page_{page.page_number}")
         _ensure_layer(doc, page_layer)
 
