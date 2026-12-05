@@ -293,6 +293,30 @@ _WRITERS = {
 # ---------------------------------------------------------------------------
 # DXF framing (LibreCAD / QCAD auto-zoom on open)
 # ---------------------------------------------------------------------------
+def _compute_page_stack_offsets(
+    pages_data: List[PageData],
+    stack_multiplier: float = 1.2,
+) -> List[float]:
+    """Return Y offsets placing each page strictly below the preceding page."""
+    gap_ratio = max(0.0, float(stack_multiplier) - 1.0)
+    offsets: List[float] = []
+    next_top: float | None = None
+    for page in pages_data:
+        page_bounds = compute_import_bounds(
+            page,
+            include_page_frame=True,
+            apply_padding=False,
+        )
+        page_h = max(0.0, float(page.height or 0.0))
+        lo = min(0.0, float(page_bounds.min_y)) if page_bounds is not None else 0.0
+        hi = max(page_h, float(page_bounds.max_y)) if page_bounds is not None else page_h
+        dy = 0.0 if next_top is None else next_top - hi
+        offsets.append(dy)
+        span_h = max(1.0, page_h, hi - lo)
+        next_top = lo + dy - span_h * gap_ratio
+    return offsets
+
+
 def _apply_dxf_framing(
     doc: ezdxf.document.Drawing,
     pages_data: List[PageData],
@@ -300,8 +324,8 @@ def _apply_dxf_framing(
 ) -> None:
     """Set $EXTMIN/$EXTMAX, limits, and modelspace VPORT for host auto-fit."""
     merged: ImportBounds | None = None
-    stack_y = 0.0
-    for page in pages_data:
+    offsets = _compute_page_stack_offsets(pages_data, stack_multiplier=stack_multiplier)
+    for page, stack_y in zip(pages_data, offsets, strict=True):
         page_bounds = compute_import_bounds(
             page,
             include_page_frame=True,
@@ -323,7 +347,6 @@ def _apply_dxf_framing(
                     max(merged.max_x, shifted.max_x),
                     max(merged.max_y, shifted.max_y),
                 )
-        stack_y -= float(page.height) * stack_multiplier
 
     msp = doc.modelspace()
     ext = ezdxf_bbox.extents(msp)
@@ -430,11 +453,12 @@ def build_dxf(
     text_deliveries = []
     config._text_representation_deliveries = text_deliveries  # noqa: B010
 
-    # Multi-page stacking: shift each page downward by accumulated heights.
-    _stack_offset_y = 0.0
+    # Multi-page stacking: shift each page downward using its own upper extent
+    # so mixed sheet sizes never overlap.
     _STACK_MULTIPLIER = 1.2  # 20% gap between pages
+    _page_offsets = _compute_page_stack_offsets(pages_data, stack_multiplier=_STACK_MULTIPLIER)
 
-    for page in pages_data:
+    for page, dy in zip(pages_data, _page_offsets, strict=True):
         page_layer = _safe_layer_name(f"Page_{page.page_number}")
         _ensure_layer(doc, page_layer)
 
@@ -444,8 +468,6 @@ def build_dxf(
         # Create a hatch layer if hatch_mode is "group"
         hatch_layer = _safe_layer_name(f"Hatch_Page_{page.page_number}")
         hatch_layer_created = False
-
-        dy = _stack_offset_y
 
         for _raw_prim in page.primitives:
             # Apply page stacking offset (non-destructive copy)
@@ -515,9 +537,6 @@ def build_dxf(
                         f"{delivery.failure_reason or 'requested representation failed'}"
                     )
                 text_count += delivery.count
-
-        # Advance stacking offset for the next page
-        _stack_offset_y -= page.height * _STACK_MULTIPLIER
 
     _apply_dxf_framing(doc, pages_data, stack_multiplier=_STACK_MULTIPLIER)
     return doc, entity_count, text_count
