@@ -52,7 +52,7 @@ KNOWN_DIVERGENCES: Dict[str, Dict[str, str]] = {
     # warning (build_pdf_repair_note), added to the variant unchanged.
     "BL": {
         "drawing_clips.py": "7b13698500ca6d0c9c0e0242a136c61333c6a9c9b26bc198b41e29425af14e6b",
-        "embedded_fonts.py": "19602e604d90969c3399c7992c9df426355d90163d0aedeaf4cee4e883a25b99",
+        "embedded_fonts.py": "2f6d740ca0c197db3496fc27dc2cbbc68b395af363657315c93a68332e085a34",
         "import_report.py": "9cef2dccacba853d683baa0e9d091e9b30f4a8b1d98d36d50f0cdcd1237b792e",
         "primitive_extractor.py": "4c6ce01b197cedff5a42b3905a6da01322651e3f1af8538d419df4dbd2bcbed5",
     },

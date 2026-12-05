@@ -86,6 +86,7 @@ class EmbeddedFontAsset:
     source_program_candidates: tuple[tuple[int, str], ...] = ()
     source_inventory_format: str = ""
     source_inventory_type: str = ""
+    observed_source_space_glyph_id: Optional[int] = None
 
 
 def _without_subset_prefix(name: object) -> str:
@@ -896,29 +897,36 @@ class EmbeddedFontCatalog:
                 if _digest(asset.source_bytes) != digest:
                     self._empty_space_proofs[key] = False
                     return False
-                if str(asset.source_format).lower().lstrip(".") == "cff":
+                src_format = str(asset.source_format).lower().lstrip(".")
+                original = b""
+                if src_format == "cff":
                     # Wrap only the original CFF encoding/charstrings. The
                     # general usable-font path requires a PDF Unicode census
                     # for raw CFF, which an unpainted synthetic space lacks.
                     original = _cff_to_otf(asset.source_bytes, asset.base_font_name)
-                else:
+                elif src_format in {"ttf", "otf"} and _sfnt_has_table(
+                    asset.source_bytes, b"cmap"
+                ):
                     _, original, _ = _usable_font(
                         asset.source_bytes, asset.source_format, asset.base_font_name, {}
                     )
-                with TTFont(BytesIO(original), lazy=False) as font:
-                    name = (font.getBestCmap() or {}).get(32)
-                    if name:
-                        glyphs = font.getGlyphSet()
-                        pen = BoundsPen(glyphs)
-                        glyphs[name].draw(pen)
-                        advance = float(font["hmtx"].metrics[name][0])
-                        verified = pen.bounds is None and math.isfinite(advance) and advance >= 0
-                    else:
-                        # Symbolic subsets can omit a Unicode space cmap while
-                        # the PDF's actual painted-space occurrence identifies
-                        # its original glyph. Never use a repaired cmap, family
-                        # name, or synthetic spacing flag as that identity proof.
-                        verified = self._observed_source_space_is_empty(asset)
+                name = None
+                if original:
+                    with TTFont(BytesIO(original), lazy=False) as font:
+                        name = (font.getBestCmap() or {}).get(32) if "cmap" in font else None
+                        if name:
+                            glyphs = font.getGlyphSet()
+                            pen = BoundsPen(glyphs)
+                            glyphs[name].draw(pen)
+                            advance = float(font["hmtx"].metrics[name][0])
+                            verified = pen.bounds is None and math.isfinite(advance) and advance >= 0
+                if not name:
+                    # CIDFontType2 and symbolic subsets can omit a cmap table or
+                    # Unicode space cmap while the PDF's actual painted-space
+                    # occurrence identifies its original glyph. Never use a
+                    # repaired cmap, family name, or synthetic spacing flag as
+                    # that identity proof.
+                    verified = self._observed_source_space_is_empty(asset)
             except (AssertionError, AttributeError, ImportError, KeyError, OSError,
                     RuntimeError, TypeError, ValueError, struct.error):
                 pass
@@ -1029,11 +1037,20 @@ class EmbeddedFontCatalog:
                 self.page_number, name, "synthetic_space_zero_ink_unverified",
                 proof_category="source_font_binding_unverified_for_item",
             )
+        raw_observed_space_gid = self._source_space_glyph_ids.get(matches[0].source_sha256)
+        observed_space_gid = (
+            raw_observed_space_gid
+            if (isinstance(raw_observed_space_gid, int)
+                and not isinstance(raw_observed_space_gid, bool)
+                and 0 <= raw_observed_space_gid < MAX_EMBEDDED_FONT_GLYPHS)
+            else None
+        )
         candidates = tuple(sorted({(a.source_xref, a.resource_name) for a in matches}))
         return replace(
             matches[0], span_font_name=name,
             source_binding_method="original_textpage_character_program_sha256",
             source_program_candidates=candidates,
+            observed_source_space_glyph_id=observed_space_gid,
         ), None
 
     def failure_for_span(self, span_font_name: str) -> EmbeddedFontFailure:

@@ -156,3 +156,70 @@ def test_changed_original_bytes_cannot_reuse_a_cached_space_proof(deterministic_
         assert not catalog._original_space_is_empty(replace(asset, source_sha256="0" * 64))
     finally:
         pdf.close()
+
+
+def cmapless_subset_pdf(font_path, *, visible_space=False, observed_space=True):
+    """Strip the embedded SFNT cmap table completely, like CIDFontType2 CAD subsets."""
+    font = TTFont(font_path)
+    space_name = font.getBestCmap()[32]
+    space_id = font.getGlyphID(space_name)
+    if visible_space:
+        pen = TTGlyphPen(None)
+        pen.moveTo((0, 0)); pen.lineTo((500, 0)); pen.lineTo((500, 700)); pen.closePath()
+        font["glyf"][space_name] = pen.glyph()
+    original = BytesIO()
+    font.save(original)
+    pdf = fitz.open()
+    page = pdf.new_page(width=240, height=160)
+    page.insert_font(fontname="F1", fontbuffer=original.getvalue())
+    if observed_space:
+        page.insert_text((20, 40), "A B", fontname="F1", fontsize=12)
+    page.insert_text((20, 80), "A", fontname="F1", fontsize=12)
+    page.insert_text((33, 80), "B", fontname="F1", fontsize=12)
+
+    del font["cmap"]
+    font["post"].formatType = 3.0
+    cmapless = BytesIO()
+    font.save(cmapless)
+    font.close()
+    stream_xrefs = [int(pdf.xref_get_key(xref, "FontFile2")[1].split()[0])
+                    for xref in range(1, pdf.xref_length())
+                    if pdf.xref_get_key(xref, "FontFile2")[0] == "xref"]
+    assert len(stream_xrefs) == 1
+    pdf.update_stream(stream_xrefs[0], cmapless.getvalue())
+    encoded = pdf.tobytes()
+    pdf.close()
+    return fitz.open(stream=encoded, filetype="pdf"), space_id
+
+
+def test_cmapless_subset_uses_observed_space_id_and_original_empty_glyph(deterministic_exact_font):
+    pdf, space_id = cmapless_subset_pdf(deterministic_exact_font)
+    try:
+        original_objects = [(pdf.xref_object(i), pdf.xref_stream_raw(i)) for i in range(1, pdf.xref_length())]
+        catalog, span = prepared_catalog(pdf)
+        asset = catalog._candidates[0]
+        with TTFont(BytesIO(asset.source_bytes)) as font:
+            assert "cmap" not in font
+        bound, failure = catalog.resolve_span(span["font"], span["chars"])
+        assert failure is None
+        assert bound.source_sha256 == sha256(asset.source_bytes).hexdigest()
+        assert bound.observed_source_space_glyph_id == space_id
+        assert any(c.get("source_synthetic_spacing") is True for c in span["chars"])
+        assert [(pdf.xref_object(i), pdf.xref_stream_raw(i)) for i in range(1, pdf.xref_length())] == original_objects
+    finally:
+        pdf.close()
+
+
+@pytest.mark.parametrize("visible,observed", [(True, True), (False, False)])
+def test_cmapless_subset_visible_or_unobserved_space_cannot_certify_inferred_spacing(
+    deterministic_exact_font, visible, observed
+):
+    pdf, _ = cmapless_subset_pdf(deterministic_exact_font,
+                                 visible_space=visible, observed_space=observed)
+    try:
+        catalog, span = prepared_catalog(pdf)
+        bound, failure = catalog.resolve_span(span["font"], span["chars"])
+        assert bound is None
+        assert failure.reason == "synthetic_space_zero_ink_unverified"
+    finally:
+        pdf.close()
