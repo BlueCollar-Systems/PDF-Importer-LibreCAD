@@ -245,6 +245,7 @@ def test_one_unproven_failure_becomes_a_raster_patch_and_the_sheet_exports(
     extra = report["extra"]
     assert extra["text_items_degraded"] == [
         {
+            "raster_image_reopened": True,
             "source_id": ids[_TARGET],
             "page": 1,
             "text": _TARGET,
@@ -909,7 +910,7 @@ def test_cli_exports_the_sheet_prints_one_line_per_degraded_item_and_exits_zero(
     warning_lines = [line for line in err.splitlines() if line.startswith("Warning: text item")]
     assert len(warning_lines) == 1
     assert "'EX101'" in warning_lines[0] and "unproven_failure" in warning_lines[0]
-    assert warning_lines[0].endswith("delivered as an unverified raster patch.")
+    assert warning_lines[0].endswith("raster image and placement checked in the DXF, with the requested text still unverified.")
     assert "Traceback" not in err and "Import stopped" not in err
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     text_delivery = summary["export"]["text_delivery"]
