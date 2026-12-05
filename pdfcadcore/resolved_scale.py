@@ -13,10 +13,19 @@ MM_PER_INCH = 25.4
 
 _SCALE_LABEL = re.compile(r"\b(SCALE|SC\.?|SCL\.?)\b", re.I)
 _ARCH_SCALE = re.compile(
-    r'(\d+(?:\.\d+)?(?:\s*/\s*\d+)?)\s*["\u2033]?\s*=\s*(.+)',
+    r'(?<![@\w./\-xX\u00D7])'
+    r'(\d+(?:\s*[- ]\s*\d+\s*/\s*\d+|\s*/\s*\d+|\.\d+)?)\s*'
+    r'(["\u2033]|IN\.?|INCH(?:ES)?)?\s*=\s*(.+)',
     re.I,
 )
 _RATIO_SCALE = re.compile(r"\b(\d+)\s*:\s*(\d+)\b")
+_SPACING_EQUATION = re.compile(
+    r"(?<!\w)\d+(?:\.\d+)?\s*"
+    r"(?:(?:EQ\.?|EQUAL|SP\.?|SPA\.?|SPACES?|TREADS?|RISERS?|BARS?|POSTS?|PICKETS?)\s*)*"
+    r"(?:@|[xX\u00D7])\s*"
+    r"[^=]*=\s*[^\s,;)]+(?:\s+\d+\s*/\s*\d+\s*[\"\u2033'\u2032]?)?",
+    re.I,
+)
 _DATE_TOKEN = re.compile(
     r"(?<!\d)\d{1,2}\s*[/\-]\s*\d{1,2}\s*[/\-]\s*\d{2,4}(?!\d)",
     re.I,
@@ -31,23 +40,24 @@ _CLOCK_TIME = re.compile(
 
 
 def _without_temporal_context(raw: str) -> str:
-    """Remove dates/timestamps before permissive dimension parsing.
+    """Remove dates, clock times, and structural spacing equations before scale parsing.
 
     A title block's issue date and clock time often sit in the same high-score
-    region as its real scale. Slash dates can resemble architectural fractions
-    and clock times can resemble ratio scales, so neither is scale evidence.
+    region as its real scale, and stair/picket spacing callouts such as
+    ``10@11=9'-2`` or ``8 SP @ 4"=2'-8"`` resemble architectural scale equations.
     Removing only those substrings retains a real scale in the same text item.
     """
 
     without_dates = _DATE_TOKEN.sub(" ", raw)
-    return _CLOCK_TIME.sub(" ", without_dates).strip()
+    without_clocks = _CLOCK_TIME.sub(" ", without_dates)
+    return _SPACING_EQUATION.sub(" ", without_clocks).strip()
 
 
 def _parse_arch_inches(token: str) -> Optional[float]:
     if not token:
         return None
-    s = token.strip().rstrip('"\'')
-    m = re.match(r"(\d+)\s+(\d+)\s*/\s*(\d+)$", s)
+    s = token.strip().rstrip('"\'\u2032\u2033')
+    m = re.match(r"(\d+)\s*[- ]\s*(\d+)\s*/\s*(\d+)$", s)
     if m and int(m.group(3)) != 0:
         return float(m.group(1)) + float(m.group(2)) / float(m.group(3))
     m = re.match(r"(\d+)\s*/\s*(\d+)$", s)
@@ -81,8 +91,15 @@ def _factor_from_arch_match(raw: str) -> Optional[tuple[float, float]]:
     m = _ARCH_SCALE.search(raw)
     if not m:
         return None
-    paper_in = _parse_arch_inches(m.group(1))
-    real_in = _parse_feet_inches_token(m.group(2))
+    paper_tok = m.group(1)
+    paper_unit = m.group(2)
+    real_tok = m.group(3)
+    # Require explicit paper-side unit, fraction, or scale keyword so bare
+    # non-scale equations (e.g. "11 = 9'-2" or "L=9'-2") are never guessed.
+    if not paper_unit and "/" not in paper_tok and not _SCALE_LABEL.search(raw):
+        return None
+    paper_in = _parse_arch_inches(paper_tok)
+    real_in = _parse_feet_inches_token(real_tok)
     if paper_in and real_in and paper_in > 0:
         return real_in / paper_in, 0.88
     return None
