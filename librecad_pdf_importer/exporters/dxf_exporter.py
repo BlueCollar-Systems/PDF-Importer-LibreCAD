@@ -6399,20 +6399,11 @@ def _page_local_y_span(page) -> Tuple[float, float]:
         if math.isfinite(bounds.max_y):
             hi = max(hi, float(bounds.max_y))
     for placement in getattr(page, "images", ()) or ():
-        affine = getattr(placement, "affine_model", None)
-        if affine is not None and len(affine) == 6:
-            _a, b, _c, d, _e, f = (float(v) for v in affine)
-            for y in (f, b + f, d + f, b + d + f):
-                if math.isfinite(y):
-                    lo = min(lo, y)
-                    hi = max(hi, y)
-        else:
-            y0 = float(getattr(placement, "y_mm", 0.0) or 0.0)
-            y1 = y0 + float(getattr(placement, "height_mm", 0.0) or 0.0)
-            for y in (y0, y1):
-                if math.isfinite(y):
-                    lo = min(lo, y)
-                    hi = max(hi, y)
+        corners = _placement_outline_corners(placement, 0.0)
+        if corners:
+            for _x, y in corners:
+                lo = min(lo, y)
+                hi = max(hi, y)
     return lo, max(hi, lo)
 
 
@@ -6423,13 +6414,6 @@ def _page_stack_gap(page_height: float, arrangement: str, gap_ratio: float) -> f
     if arrangement == "compact":
         return h * max(0.0, gap_ratio)
     return h * 0.2
-
-
-def _page_stack_step(page_height: float, arrangement: str, gap_ratio: float) -> float:
-    h = max(1.0, float(page_height or 0.0))
-    if arrangement == "overlay":
-        return 0.0
-    return h + _page_stack_gap(h, arrangement, gap_ratio)
 
 
 def _sanitize_layer(name: str) -> str:

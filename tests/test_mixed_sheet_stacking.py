@@ -160,3 +160,28 @@ def test_build_dxf_mixed_page_heights_never_overlap():
     assert p2_max_y == pytest.approx(-30.0)
     assert p2_min_y == pytest.approx(-310.0)
     assert p2_max_y < p1_min_y
+
+
+def test_export_to_dxf_rotated_180_image_extending_above_page_top_never_overlaps(tmp_path: Path):
+    """A 180-degree rotated image extending above page 2's top still clears page 1."""
+    pdf = tmp_path / "rot180_image.pdf"
+    doc_pdf = fitz.open()
+    p1 = doc_pdf.new_page(width=400, height=300)
+    p1.draw_rect(fitz.Rect(20, 20, 380, 280), color=(0, 0, 0), width=1.0)
+    p2 = doc_pdf.new_page(width=400, height=300)
+    p2.draw_rect(fitz.Rect(20, 20, 380, 280), color=(0, 0, 0), width=1.0)
+    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 16, 16), 0)
+    pix.clear_with(200)
+    # Place rotated 180° extending 120 pt above the top of page 2 (negative y in PDF top-down coords).
+    p2.insert_image(fitz.Rect(40, -120, 160, 80), pixmap=pix, rotate=180)
+    doc_pdf.save(str(pdf))
+    doc_pdf.close()
+
+    run = run_import(str(pdf), mode="auto", overrides={"import_text": False})
+    out = tmp_path / "rot180.dxf"
+    export_to_dxf(run.extraction, str(out), ExportOptions(dxf_version="R2010", page_arrangement="spread"))
+
+    doc = ezdxf.readfile(out)
+    p1_min_y, _p1_max_y = _page_y_bounds(doc, 1)
+    _p2_min_y, p2_max_y = _page_y_bounds(doc, 2)
+    assert p2_max_y < p1_min_y, f"page 2 top ({p2_max_y}) overlapped page 1 bottom ({p1_min_y})"
