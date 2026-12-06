@@ -1121,6 +1121,7 @@ _FRAC_ROTATION_TOL_DEG = 1.0
 _FRAC_CANDIDATE_RADIUS_EM = 5.0
 _FRAC_AXIS_EPS_EM = 0.10
 _FRAC_INLINE_NORMAL_TOL_EM = 0.75
+_FRAC_INLINE_NEAREST_MAX_EM = 2.0
 _FRAC_STACK_ALONG_TOL_EM = 1.75
 _FRAC_STACK_NORMAL_MAX_EM = 3.5
 
@@ -1332,9 +1333,21 @@ def _fraction_encoding(
     horizontal = (
         numer_along <= -_FRAC_AXIS_EPS_EM
         and denom_along >= _FRAC_AXIS_EPS_EM
-        and max(abs(numer_along), abs(denom_along)) <= _FRAC_CANDIDATE_RADIUS_EM
         and max(abs(numer_normal), abs(denom_normal)) <= _FRAC_INLINE_NORMAL_TOL_EM
+        # The search window can include the next dimension label. On each
+        # side, at least the closest digit must actually adjoin this slash.
+        and all(
+            min(
+                abs(_local_offset(char.target_origin, anchor, slash.rotation, scale)[0])
+                for char in layout
+            ) <= _FRAC_INLINE_NEAREST_MAX_EM
+            for layout in (numerator_layout, denominator_layout)
+        )
     )
+    # A single digit run can put the numerator above-left of the slash
+    # and the denominator below-right. Its character order resolves both axes.
+    if vertical and horizontal and numerator is denominator:
+        return "diagonal"
     if vertical == horizontal:
         return None
     return "vertical" if vertical else "horizontal"

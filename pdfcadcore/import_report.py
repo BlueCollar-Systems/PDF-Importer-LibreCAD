@@ -569,6 +569,7 @@ def build_import_contract_ready(report: "ImportReport") -> Dict[str, Any]:
     status = str(extra.get("result_status") or result.get("status") or "success").lower()
     terminal_failure = extra.get("terminal_failure")
     result_succeeded = status not in {
+        "partial",
         "failed",
         "error",
         "incomplete",
@@ -698,7 +699,8 @@ def _reported_text_delivery(extra: Dict[str, Any]) -> Tuple[str, bool]:
 def build_human_summary(report: ImportReport | Dict[str, Any]) -> str:
     """One plain-English paragraph describing what happened during import."""
 
-    data = report.to_dict() if isinstance(report, ImportReport) else dict(report or {})
+    # The summary only reads these fields. Serializing a long report copies every glyph receipt.
+    data = vars(report) if isinstance(report, ImportReport) else dict(report or {})
     host_key = str((data.get("host") or {}).get("app") or "importer").lower()
     host = _HOST_LABELS.get(host_key, host_key.title() or "Importer")
 
@@ -729,11 +731,13 @@ def build_human_summary(report: ImportReport | Dict[str, Any]) -> str:
     result_status = str(
         extra.get("result_status") or result.get("status") or "success"
     ).lower()
-    if result_status in {"failed", "error", "cancelled"}:
+    failed = result_status in {"failed", "error", "cancelled"}
+    incomplete = result_status in {"partial", "incomplete", "pending", "pending_export"}
+    if failed:
         parts.append(
             f"Import failed for {page_phrase} from {pdf_name} in {host} using {mode} mode"
         )
-    elif result_status in {"incomplete", "pending", "pending_export"}:
+    elif incomplete:
         parts.append(
             f"Import is incomplete for {page_phrase} from {pdf_name} in {host} using {mode} mode"
         )
@@ -798,11 +802,18 @@ def build_human_summary(report: ImportReport | Dict[str, Any]) -> str:
             parts.append(f"Raster or degraded fallback was used ({reason})")
         else:
             parts.append(f"Fallback was used ({reason})")
-    elif primitives > 0:
+    elif primitives > 0 and not (failed or incomplete):
         parts.append("Vector extraction completed without raster fallback")
 
     quality = str(diagnostics.get("quality_level") or "").strip()
-    if quality:
+    if failed or incomplete:
+        delivery = extra.get("text_delivery")
+        summary = delivery.get("summary") if isinstance(delivery, dict) else None
+        missing = summary.get("failed_items") if isinstance(summary, dict) else None
+        if type(missing) is int and missing > 0:
+            noun = "item was" if missing == 1 else "items were"
+            parts.append(f"{missing} source text {noun} not delivered")
+    elif quality:
         parts.append("Visual fidelity has not been measured by a rendered comparison")
 
     repair_note = str(extra.get("pdf_repair_note") or "").strip()

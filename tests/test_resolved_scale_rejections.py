@@ -119,3 +119,41 @@ def test_spacing_regex_stays_linear_on_long_letter_runs_and_preserves_word_x_sca
     assert resolve_page_scale(_page('2 BOX 3/4" = 1\'-0"')).factor == 16.0
     assert resolve_page_scale(_page('TYP 2 APPROX 1/4" = 1\'-0"')).factor == 48.0
     assert resolve_page_scale(_page('DETAIL 2 MAX 1" = 1\'-0"')).factor == 12.0
+
+
+def test_equal_spacing_dimensions_do_not_set_page_scale() -> None:
+    for note in ("7@4=2'-4", '6 @ 3 1/2" = 1\u2032-9\u2033',
+                 '3 @ 1/2 in = 1 1/2 inches', "4@3.5=14",
+                 "4@1'-6=6'-0", '2 @ 1\u2032-2 1/2\u2033 = 2\u2032-5\u2033'):
+        assert resolve_page_scale(_page(note)).source == "default", note
+
+
+def test_scale_beside_equal_spacing_dimensions_is_preserved() -> None:
+    note = "7@4=2'-4"
+    for scale, expected in (("1:75", 75.0), ('1/8" = 1\'-0"', 96.0)):
+        for text in (f"{note}  SCALE {scale}", f"SCALE {scale}  {note}"):
+            assert resolve_page_scale(_page(text)).factor == expected, text
+
+
+def test_unrelated_dimensions_before_a_real_scale_do_not_consume_its_equation() -> None:
+    for note in ('4 x 4 POST', '4 @ 6" O.C.'):
+        assert resolve_page_scale(_page(f'{note}  SCALE: 1/8" = 1\'-0"')).factor == 96.0
+
+
+def test_written_spacing_units_leave_adjacent_scales_intact() -> None:
+    for note in (
+        "3 @ 1/2 in = 1 1/2 inches",
+        "3 SPACES @ 1 ft 6 in. = 4 ft 6 in.",
+        "3 @ 4 in. O.C. = 1 ft.",
+    ):
+        assert resolve_page_scale(_page(note)).source == "default", note
+        for drawing_scale, factor in (("SCALE: 1:25", 25.0), ('1/4" = 1\'-0"', 48.0)):
+            for text in (f"{note}; {drawing_scale}", f"{drawing_scale}; {note}"):
+                assert resolve_page_scale(_page(text)).factor == factor, text
+
+
+def test_spacing_clause_without_an_equation_preserves_long_whitespace() -> None:
+    note = "3 @ 4" + " " * 5000 + "POST"
+    start = time.monotonic()
+    assert _without_temporal_context(note) == note
+    assert time.monotonic() - start < 0.5

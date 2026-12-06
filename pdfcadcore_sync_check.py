@@ -53,8 +53,8 @@ KNOWN_DIVERGENCES: Dict[str, Dict[str, str]] = {
     "BL": {
         "drawing_clips.py": "7b13698500ca6d0c9c0e0242a136c61333c6a9c9b26bc198b41e29425af14e6b",
         "embedded_fonts.py": "f5608470f7ef93b6555b2635e87debfe4941e54badcd8295a62c944a1de4b2e4",
-        "import_report.py": "9cef2dccacba853d683baa0e9d091e9b30f4a8b1d98d36d50f0cdcd1237b792e",
-        "primitive_extractor.py": "4c6ce01b197cedff5a42b3905a6da01322651e3f1af8538d419df4dbd2bcbed5",
+        "import_report.py": "295583d1bb66d5a6d83777055caa5844f2dca5cadd5cdde8d325d4209b87270a",
+        "primitive_extractor.py": "29f2af899ec5d028a03ec7d50004c80e033607ebe2600d9030c40de246f6f8ca",
     },
     # Reviewed LibreCAD source/legacy-runtime behavior plus the truthful text
     # delivery summary at be7ba5d; no 3D host report is replaced by these bytes.
@@ -63,9 +63,9 @@ KNOWN_DIVERGENCES: Dict[str, Dict[str, str]] = {
     # import_report.py is re-pinned for the canonical damaged-PDF warning.
     "LC": {
         "drawing_clips.py": "85478ab862e03ac1c787812f6d4e228859852e4d2c802597cb50bf633e1d4403",
-        "import_report.py": "960b96279db4e76592a1b605038b058863e52c007fd0557431a538e41ca1d15c",
+        "import_report.py": "8f5403871b6ec9a7d3ca5cec3ba3ac1d3c4ce93df4b2c7b13c161a1a00186005",
         "primitives.py": "bc11864654b03fcdccb2b794b1db1e07e1a005b7665feb392d959dddd5ef6b51",
-        "primitive_extractor.py": "a6f5a53b255bdbee26c12d2a40adad340ea33ccd145606548d2fa25e4a2fb631",
+        "primitive_extractor.py": "e9e08a2cc2ca813fde19fa17d49b9a20b16c2f68d28242526ff14079b09f9cbe",
     },
 }
 

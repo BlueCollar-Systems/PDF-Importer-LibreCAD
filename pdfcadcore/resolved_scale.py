@@ -19,11 +19,21 @@ _ARCH_SCALE = re.compile(
     re.I,
 )
 _RATIO_SCALE = re.compile(r"\b(\d+)\s*:\s*(\d+)\b")
+# A repeat's two operands are lengths. Limit the match to those lengths so a
+# separate drawing scale appearing later in the same text run remains visible.
+_LENGTH_NUMBER = r"(?:\d+(?:\s+|\s*-\s*)\d+\s*/\s*\d+|\d+\s*/\s*\d+|\d+(?:\.\d+)?)"
+_INCH_MARK = r'(?:"|\u2033|(?:inches|inch|in)\b\.?)'
+_FOOT_MARK = r"(?:'|\u2032|(?:feet|foot|ft)\b\.?)"
+# Where feet are followed by inches, a dash can stand in for the inch mark.
+_AFTER_FEET = (
+    rf"(?:\s*[-\u2013]\s*{_LENGTH_NUMBER}(?:\s*{_INCH_MARK})?"
+    rf"|\s+{_LENGTH_NUMBER}\s*{_INCH_MARK})"
+)
+_LENGTH = rf"{_LENGTH_NUMBER}(?:\s*(?:{_FOOT_MARK}{_AFTER_FEET}?|{_INCH_MARK}))?"
 _SPACING_EQUATION = re.compile(
-    r"\(?(?<!\w)\d+(?:\.\d+)?\)?\s*"
+    r"(?:[,;]\s*)?\(?(?<!\w)\d+(?:\.\d+)?\)?\s*"
     r"(?:[A-Z][A-Z.]*(?![A-Z.])\s*){0,3}?"
-    r"(?:@|[xX\u00D7])\s*"
-    r"[\d\s./\-'\u2032\"\u2033]*=\s*[^\s,;)]+(?:\s+\d+\s*/\s*\d+\s*[\"\u2033'\u2032]?)?",
+    rf"(?:@|[xX\u00D7])\s*{_LENGTH}\s*(?:O\.?\s*C\.?\s*)?=\s*{_LENGTH}",
     re.I,
 )
 _DATE_TOKEN = re.compile(
