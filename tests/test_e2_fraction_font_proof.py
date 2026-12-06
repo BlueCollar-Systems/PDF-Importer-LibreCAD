@@ -234,6 +234,54 @@ def test_incompatible_character_rotation_still_rejected():
         builder._positioned_fraction_layout(item)
 
 
+@pytest.mark.parametrize("angle,accepted", [(0.0035, True), (0.01, False)])
+def test_fraction_orientation_noise_depends_on_source_paper_precision(angle, accepted):
+    item = _positioned_fraction("vertical", rotation=angle)
+    item.rotation = 0.0
+    # Short advances at large PDF offsets lose angular precision in float32.
+    item.source_char_layout = tuple(
+        replace(
+            char, source_font_size_pdf=10.0,
+            source_quad_pdf=tuple((x + 2000, y + 2000) for x, y in char.source_quad_pdf),
+        )
+        for char in item.source_char_layout
+    )
+    if accepted:
+        assert builder._positioned_fraction_layout(item) == item.source_char_layout
+    else:
+        with pytest.raises(builder._RepresentationImpossible, match="orientation"):
+            builder._positioned_fraction_layout(item)
+
+
+def test_positioned_fraction_checks_extracted_left_edge_height():
+    item = _positioned_fraction("vertical")
+    char = item.source_char_layout[0]
+    q0, q1, (x2, y2), q3 = char.target_quad
+    # MuPDF rounds opposite edges independently. The stored height is measured
+    # on the left. A real discrepancy in that stored measurement still fails.
+    rounded = replace(char, target_quad=(q0, q1, (x2, y2 + 1e-6), q3))
+    item.source_char_layout = (rounded, *item.source_char_layout[1:])
+    assert builder._positioned_fraction_layout(item) == item.source_char_layout
+    item.source_char_layout = (replace(rounded, glyph_height=char.glyph_height * 1.001),
+                               *item.source_char_layout[1:])
+    with pytest.raises(builder._RepresentationImpossible, match="size disagree"):
+        builder._positioned_fraction_layout(item)
+
+
+def test_small_source_coordinates_keep_original_angular_precision():
+    item = _positioned_fraction("vertical", rotation=0.0035)
+    item.rotation = 0.0
+    item.source_char_layout = tuple(
+        replace(char, source_font_size_pdf=10.0, source_quad_pdf=tuple(
+            (x - char.source_origin_pdf[0], y - char.source_origin_pdf[1])
+            for x, y in char.source_quad_pdf
+        ))
+        for char in item.source_char_layout
+    )
+    with pytest.raises(builder._RepresentationImpossible, match="orientation"):
+        builder._positioned_fraction_layout(item)
+
+
 def test_real_empty_arial_program_fraction_exports_and_reopens(tmp_path):
     fitz = import_fitz()
     pdf = fitz.open()
