@@ -200,6 +200,39 @@ def _concatenated_fraction(
     return digits, slash
 
 
+@pytest.mark.parametrize("rotation", [0.0, -57.5, 90.0])
+def test_neighboring_dimensions_keep_integer_and_local_diagonal_fraction(rotation):
+    def item(index, text, points):
+        return _item(index, text, points, rotation=rotation)
+
+    items = []
+    for offset, whole, numerator in [(0.0, "6", "9"), (5.47, "8", "7")]:
+        index = len(items) + 1
+        items.extend((
+            item(index, whole, ((offset - 0.89, -0.07),)),
+            item(index + 1, numerator + "16", (
+                (offset - 0.345, 0.182), (offset + 0.177, -0.174),
+                (offset + 0.641, -0.173),
+            )),
+            item(index + 2, "/", ((offset, 0.0),)),
+        ))
+
+    merged = _merge_stacked_fractions(items)
+    assert [row.text for row in merged] == ["6", "9/16", "8", "7/16"]
+    for fraction, digits, slash in ((merged[1], items[1], items[2]), (merged[3], items[4], items[5])):
+        assert fraction.source_char_layout == (
+            digits.source_char_layout[:1] + slash.source_char_layout + digits.source_char_layout[1:]
+        )
+
+
+def test_distant_integer_cannot_supply_denominator_of_inline_fraction():
+    items = [
+        _item(1, "6", ((-0.89, -0.07),)), _item(2, "/", ((0.0, 0.0),)),
+        _item(3, "8", ((4.57, -0.07),)),
+    ]
+    assert _merge_stacked_fractions(items) == items
+
+
 def _assert_refused(items: list[NormalizedText]) -> None:
     snapshots = [repr(vars(item)) for item in items]
 

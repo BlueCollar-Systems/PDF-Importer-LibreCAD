@@ -50,9 +50,9 @@ def test_actual_host_core_matches_canonical_manifest_plus_exact_reviewed_variant
     # PDFs are not refused there either).
     assert "fitz_loader.py" not in checker.KNOWN_DIVERGENCES["LC"]
     assert checker.KNOWN_DIVERGENCES["LC"]["import_report.py"] == (
-        "960b96279db4e76592a1b605038b058863e52c007fd0557431a538e41ca1d15c")
+        "8f5403871b6ec9a7d3ca5cec3ba3ac1d3c4ce93df4b2c7b13c161a1a00186005")
     assert checker.KNOWN_DIVERGENCES["BL"]["import_report.py"] == (
-        "9cef2dccacba853d683baa0e9d091e9b30f4a8b1d98d36d50f0cdcd1237b792e")
+        "295583d1bb66d5a6d83777055caa5844f2dca5cadd5cdde8d325d4209b87270a")
 
 
 def report_fixture(tmp_path, monkeypatch):

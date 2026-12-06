@@ -2597,6 +2597,20 @@ def _quad_frame(
     return width, height, rotation
 
 
+def _pdf_edge_angle_roundoff(
+    character: TextCharLayout, source_quad: Tuple[Tuple[float, float], ...]
+) -> float:
+    """Bound the angular error in a short edge reconstructed from PDF float32 points."""
+    if _positive_finite(character.source_font_size_pdf) is None:
+        return 0.0
+    width = math.dist(source_quad[0], source_quad[1])
+    if not width:
+        return 0.0
+    magnitude = max(abs(value) for point in source_quad[:2] for value in point)
+    quantum = math.ldexp(1.0, math.frexp(magnitude)[1] - 24)
+    return 2 * math.sqrt(2) * quantum / width
+
+
 def _positioned_fraction_layout(
     text_item: NormalizedText,
 ) -> Optional[Tuple[TextCharLayout, ...]]:
@@ -2689,11 +2703,15 @@ def _positioned_fraction_layout(
         ) from exc
     if not math.isfinite(item_rotation):
         raise _RepresentationImpossible("positioned fraction rotation is not finite")
+    slash = layout[semantic.index("/")]
+    slash_roundoff = _pdf_edge_angle_roundoff(
+        slash, _finite_quad(slash.source_quad_pdf, field_name="source_quad_pdf")
+    )
     for character in layout:
         _finite_point(character.target_origin, field_name="target_origin")
         _finite_point(character.source_origin_pdf, field_name="source_origin_pdf")
         target_quad = _finite_quad(character.target_quad, field_name="target_quad")
-        _finite_quad(
+        source_quad = _finite_quad(
             character.source_quad_pdf,
             field_name="source_quad_pdf",
         )
@@ -2701,7 +2719,10 @@ def _positioned_fraction_layout(
             character.source_bbox_pdf,
             field_name="source_bbox_pdf",
         )
-        width, height, rotation = _quad_frame(target_quad)
+        width, _, rotation = _quad_frame(target_quad)
+        # Extraction measures height on the left edge. The independently
+        # rounded right edge was already checked by the parallelogram guard.
+        height = math.dist(target_quad[0], target_quad[3])
         advance_width = _positive_finite(character.advance_width)
         glyph_height = _positive_finite(character.glyph_height)
         if (
@@ -2714,9 +2735,15 @@ def _positioned_fraction_layout(
                 "positioned fraction target quad and character size disagree"
             )
         rotation_delta = (rotation - item_rotation + 180.0) % 360.0 - 180.0
+        # The slash supplies the item frame. Both it and the digit have
+        # independently rounded paper coordinates; their angle errors add.
+        orientation_noise = max(
+            _POSITIONED_FRAME_NOISE,
+            min(1e-4, slash_roundoff + _pdf_edge_angle_roundoff(character, source_quad)),
+        )
         if not math.isclose(
             rotation_delta, 0.0, rel_tol=0.0,
-            abs_tol=math.degrees(_POSITIONED_FRAME_NOISE),
+            abs_tol=math.degrees(orientation_noise),
         ):
             raise _RepresentationImpossible(
                 "positioned fraction character orientation is incompatible"
