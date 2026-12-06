@@ -2,6 +2,27 @@
 
 All notable release changes are recorded here.
 
+## 1.0.120 - 2026-12-06
+
+- Fix multi-page stacking for mixed-size drawings so sheets of different heights
+  never overlap at page boundaries (taking each page's local extent and rotated
+  image bounds into account).
+- Prove empty observed space glyphs in cmap-less `CIDFontType2` font subsets so
+  valid text spans stay verified native/glyph text instead of falling back to
+  unverified raster patches.
+- Reject stair and spacing equations (such as `10@11=9'-2` or baluster/space
+  callouts) during title-block scale detection with linear-time matching, and
+  fix fractional inch-quote scale parsing.
+- Reduce peak memory and report size on large multi-sheet exports: stream DXF
+  verification copy and asset-path scans in two binary passes, release the
+  in-memory `ezdxf.Drawing` before reopening for verification, stream atomic
+  JSON reports with chunked SHA-256 verification, and compact redundant
+  per-character coordinate arrays on verified items in large successful reports
+  (retaining 100% diagnostic evidence on small or failed reports).
+- Record `raster_image_reopened` and clarify warnings when degraded raster text
+  patches are confirmed present in the saved DXF.
+- Warn clearly on repaired damaged PDFs and password-locked PDFs.
+
 ## 1.0.119 - 2026-10-23
 
 - Make embedded TrueType notes, such as Arial subsets, editable native text
