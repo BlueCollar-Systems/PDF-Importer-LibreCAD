@@ -4,6 +4,12 @@ All notable release changes are recorded here.
 
 ## 1.0.120 - 2026-12-06
 
+- Keep adjacent rotated dimensions separate when rebuilding stacked fractions.
+  Allow for PDF coordinate precision when checking individual glyph angles.
+- Recognize written feet and inches in repeated spacing notes while preserving
+  a real drawing scale before or after the note.
+- Show recorded text omissions in partial imports and keep unfinished results
+  out of report readiness checks.
 - Fix multi-page stacking for mixed-size drawings so sheets of different heights
   never overlap at page boundaries (taking each page's local extent and rotated
   image bounds into account).
