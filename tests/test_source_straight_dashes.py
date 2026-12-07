@@ -1,4 +1,5 @@
 from copy import deepcopy
+from pathlib import Path
 import json
 import math
 
@@ -255,3 +256,33 @@ def test_saved_dash_verifier_rejects_physical_or_identity_loss(tmp_path, mutatio
     with pytest.raises(RuntimeError):
         _verify_serialized_source_dash_blocks(ezdxf.readfile(output), [deepcopy(expected)])
     source_doc.close()
+
+
+def test_menu_checkpoint_report_links_to_verified_source_ids_on_first_and_resumed_runs(tmp_path):
+    from dxf_import_engine import convert
+
+    source = tmp_path / "dash-pages.pdf"
+    with fitz.open() as document:
+        for _ in range(2):
+            page = document.new_page()
+            page.draw_line((10, 10), (75, 48), dashes="[6 4] 1")
+            shape = page.new_shape()
+            shape.draw_polyline([(10, 30), (70, 30), (80, 50)])
+            shape.finish(dashes="[6 4] 0", closePath=False)
+            shape.commit()
+        document.save(source)
+    output = tmp_path / "dash-pages.dxf"
+    for reused in (0, 2):
+        stats = convert(str(source), str(output), resumable=True)
+        assert stats["resumed_pages"] == reused
+        summary = json.loads(Path(stats["import_report_path"]).read_bytes())
+        assert summary["source_dash_delivery"]["counts"] == stats["source_dash_counts"]
+        assert stats["source_dash_counts"]["exact"] == 2
+        assert stats["source_dash_counts"]["approximate"] > 0
+        assert summary["warnings"] >= stats["source_dash_counts"]["approximate"]
+        for page in summary["source_dash_delivery"]["per_page"]:
+            report = json.loads(Path(page["report"]).read_bytes())["extra"]["source_dash_delivery"]
+            assert report["status"] == "verified_export" and report["counts"] == page["counts"]
+            assert report["per_page"][0]["page"] == page["page"]
+            assert report["per_page"][0]["exact_straight_source_ids"]
+            assert report["per_page"][0]["native_linetype_source_ids"]

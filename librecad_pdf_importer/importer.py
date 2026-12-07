@@ -659,6 +659,7 @@ def write_import_report(
     performance_phases: Optional[Dict[str, float]] = None,
     helper_timings_ms: Optional[Dict[str, float]] = None,
     terminal_failure: Optional[Dict[str, Any]] = None,
+    source_dash_counts: Optional[dict[str, int]] = None,
 ) -> str:
     """Emit bcs.import_report/1.1 JSON for one import run.
 
@@ -1133,6 +1134,8 @@ def write_import_report(
         )
     except OSError:
         pass
+    if source_dash_counts is not None and dash_export is not None:
+        source_dash_counts.update(extra["source_dash_delivery"]["counts"])
     return output_path
 
 

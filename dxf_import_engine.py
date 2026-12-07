@@ -9,6 +9,7 @@ pdfcadcore recognition, and ezdxf DXF building.
 from __future__ import annotations
 
 import copy
+import gc
 from dataclasses import asdict
 import hashlib
 import json
@@ -185,102 +186,125 @@ def _load_checkpoint_modelspace(source: Any, target: Any) -> None:
         load_modelspace(source, target, conflict_policy=ConflictPolicy.XREF_PREFIX)
 
 
-def _assemble_checkpoints(checkpoints: list[Path], output_path: str) -> None:
-    if not checkpoints:
-        return
-    output = Path(output_path).expanduser().resolve()
-    sources = [ezdxf.readfile(path) for path in checkpoints]
-    target = ezdxf.new(dxfversion=sources[0].dxfversion)
-    target.units = sources[0].units
-    # Importer copies image entities/assets, not their document display policy.
-    # Match the checkpoint exporter: frames are not source drawing ink.
-    if target.dxfversion != "AC1009":
-        target.set_raster_variables(frame=0, quality=1, units="mm")
+def _append_checkpoint(source, target, checkpoint: Path, output: Path, next_top, drawing_bounds):
     target_msp = target.modelspace()
+    delivered_asset_root = output.with_name(f"{output.stem}_assets") / "resume"
+    for image_definition in source.objects.query("IMAGEDEF"):
+        raw_path = Path(str(image_definition.dxf.filename))
+        source_asset = (
+            raw_path.resolve()
+            if raw_path.is_absolute()
+            else (checkpoint.parent / raw_path).resolve()
+        )
+        if not source_asset.is_file():
+            raise FileNotFoundError(
+                f"Certified checkpoint image asset is missing: {source_asset}"
+            )
+        delivered_asset_root.mkdir(parents=True, exist_ok=True)
+        delivered_asset = delivered_asset_root / (
+            _sha256(source_asset) + source_asset.suffix.lower()
+        )
+        if delivered_asset.is_file():
+            if _sha256(delivered_asset) != _sha256(source_asset):
+                raise RuntimeError(
+                    f"Resume image digest collision: {delivered_asset.name}"
+                )
+        else:
+            shutil.copy2(source_asset, delivered_asset)
+        image_definition.dxf.filename = os.path.relpath(
+            delivered_asset,
+            output.parent,
+        ).replace("\\", "/")
+    before = {entity.dxf.handle for entity in target_msp}
+    # The hidden search-text companions certify nothing visual, so they must
+    # not size a page either: ezdxf measures a frozen TEXT like any entity,
+    # and every later page would be stacked somewhere else because of them.
+    hidden_layers = {
+        str(layer.dxf.name)
+        for layer in source.layers
+        if str(layer.dxf.name).endswith("TEXT_SEARCH") and layer.is_frozen()
+    }
+    source_extents = ezdxf_bbox.extents(
+        (
+            entity
+            for entity in source.modelspace()
+            if str(entity.dxf.layer) not in hidden_layers
+        ),
+        fast=False,
+    )
+    # The page exporter saves the sheet as the checkpoint's extents, which
+    # preserves whitespace and blank pages. Placement keeps every visible
+    # entity clear of the neighbouring pages (frozen search companions
+    # never size anything); what is framed is decided by sheet_bounds.
+    source_msp = source.modelspace()
+    saved_extents = finite_bounds(source_msp.dxf.extmin, source_msp.dxf.extmax)
+    page_bounds = saved_extents
+    if source_extents.has_data:
+        page_bounds = union_bounds(page_bounds, finite_bounds(
+            source_extents.extmin, source_extents.extmax))
+    if page_bounds is None:
+        page_bounds = (0.0, 0.0, 1.0, 1.0)
+    framed_bounds = sheet_bounds(saved_extents, page_bounds)
+    offset_y = 0.0 if next_top is None else next_top - page_bounds[3]
+    _load_checkpoint_modelspace(source, target)
+    added = [entity for entity in target_msp if entity.dxf.handle not in before]
+    if offset_y:
+        transform = Matrix44.translate(0.0, offset_y, 0.0)
+        for entity in added:
+            transformer = getattr(entity, "transform", None)
+            if callable(transformer):
+                transformer(transform)
+    drawing_bounds = union_bounds(drawing_bounds, (
+        framed_bounds[0], framed_bounds[1] + offset_y,
+        framed_bounds[2], framed_bounds[3] + offset_y,
+    ))
+    height = max(1.0, page_bounds[3] - page_bounds[1])
+    return page_bounds[1] + offset_y - height * 0.2, drawing_bounds
+
+
+
+def _write_checkpoints(checkpoints: list[Path], temporary: Path, output: Path) -> None:
+    target = None
     next_top = None
     drawing_bounds = None
-    delivered_asset_root = output.with_name(f"{output.stem}_assets") / "resume"
-    for checkpoint, source in zip(checkpoints, sources, strict=True):
-        for image_definition in source.objects.query("IMAGEDEF"):
-            raw_path = Path(str(image_definition.dxf.filename))
-            source_asset = (
-                raw_path.resolve()
-                if raw_path.is_absolute()
-                else (checkpoint.parent / raw_path).resolve()
-            )
-            if not source_asset.is_file():
-                raise FileNotFoundError(
-                    f"Certified checkpoint image asset is missing: {source_asset}"
-                )
-            delivered_asset_root.mkdir(parents=True, exist_ok=True)
-            delivered_asset = delivered_asset_root / (
-                _sha256(source_asset) + source_asset.suffix.lower()
-            )
-            if delivered_asset.is_file():
-                if _sha256(delivered_asset) != _sha256(source_asset):
-                    raise RuntimeError(
-                        f"Resume image digest collision: {delivered_asset.name}"
-                    )
-            else:
-                shutil.copy2(source_asset, delivered_asset)
-            image_definition.dxf.filename = os.path.relpath(
-                delivered_asset,
-                output.parent,
-            ).replace("\\", "/")
-        before = {entity.dxf.handle for entity in target_msp}
-        # The hidden search-text companions certify nothing visual, so they must
-        # not size a page either: ezdxf measures a frozen TEXT like any entity,
-        # and every later page would be stacked somewhere else because of them.
-        hidden_layers = {
-            str(layer.dxf.name)
-            for layer in source.layers
-            if str(layer.dxf.name).endswith("TEXT_SEARCH") and layer.is_frozen()
-        }
-        source_extents = ezdxf_bbox.extents(
-            (
-                entity
-                for entity in source.modelspace()
-                if str(entity.dxf.layer) not in hidden_layers
-            ),
-            fast=False,
+    for checkpoint in checkpoints:
+        source = ezdxf.readfile(checkpoint)
+        if target is None:
+            target = ezdxf.new(dxfversion=source.dxfversion)
+            target.units = source.units
+            if "$INSUNITS" in source.header:
+                target.header["$INSUNITS"] = source.header["$INSUNITS"]
+            # Match page exports, where image frames are hidden.
+            if target.dxfversion != "AC1009":
+                target.set_raster_variables(frame=0, quality=1, units="mm")
+        next_top, drawing_bounds = _append_checkpoint(
+            source, target, checkpoint, output, next_top, drawing_bounds
         )
-        # The page exporter saves the sheet as the checkpoint's extents, which
-        # preserves whitespace and blank pages. Placement keeps every visible
-        # entity clear of the neighbouring pages (frozen search companions
-        # never size anything); what is framed is decided by sheet_bounds.
-        source_msp = source.modelspace()
-        saved_extents = finite_bounds(source_msp.dxf.extmin, source_msp.dxf.extmax)
-        page_bounds = saved_extents
-        if source_extents.has_data:
-            page_bounds = union_bounds(page_bounds, finite_bounds(
-                source_extents.extmin, source_extents.extmax))
-        if page_bounds is None:
-            page_bounds = (0.0, 0.0, 1.0, 1.0)
-        framed_bounds = sheet_bounds(saved_extents, page_bounds)
-        offset_y = 0.0 if next_top is None else next_top - page_bounds[3]
-        _load_checkpoint_modelspace(source, target)
-        added = [entity for entity in target_msp if entity.dxf.handle not in before]
-        if offset_y:
-            transform = Matrix44.translate(0.0, offset_y, 0.0)
-            for entity in added:
-                transformer = getattr(entity, "transform", None)
-                if callable(transformer):
-                    transformer(transform)
-        drawing_bounds = union_bounds(drawing_bounds, (
-            framed_bounds[0], framed_bounds[1] + offset_y,
-            framed_bounds[2], framed_bounds[3] + offset_y,
-        ))
-        height = max(1.0, page_bounds[3] - page_bounds[1])
-        next_top = page_bounds[1] + offset_y - height * 0.2
-
-    if "$INSUNITS" in sources[0].header:
-        target.header["$INSUNITS"] = sources[0].header["$INSUNITS"]
+        # Drawing entities point back to their source document. Release those
+        # cycles before loading another potentially large page.
+        del source
+        gc.collect()
     frame_modelspace(target, drawing_bounds)
+    target.saveas(temporary)
+
+
+def _assemble_checkpoints(checkpoints: list[Path], output_path: str) -> list[dict[str, str]]:
+    if not checkpoints:
+        return []
+    output = Path(output_path).expanduser().resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(f".{output.stem}.{uuid.uuid4().hex}.partial{output.suffix}")
-    target.saveas(temporary)
-    ezdxf.readfile(temporary)
-    os.replace(temporary, output)
+    try:
+        _write_checkpoints(checkpoints, temporary, output)
+        # The complete target must be collectible before a fresh DXF reader
+        # verifies the serialization and its relative external image files.
+        gc.collect()
+        inventory = _dxf_asset_inventory(temporary, output.parent)
+        gc.collect()
+        os.replace(temporary, output)
+        return inventory
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _page_degraded_text_items(record: Dict[str, Any]) -> int:
@@ -349,6 +373,27 @@ def _page_progress(position: int, total: int, record: Dict[str, Any]) -> str:
     )
 
 
+def _checkpoint_dash_delivery(page_records: list[dict]) -> dict:
+    totals = {"exact": 0, "approximate": 0, "mapping_disabled": 0}
+    pages = []
+    for record in page_records:
+        counts = record.get("source_dash_counts")
+        if counts:
+            for mode in totals:
+                totals[mode] += counts[mode]
+        pages.append({
+            "page": record["page_number"],
+            "counts": counts or None,
+            "report": record.get("import_report_path", ""),
+        })
+    return {
+        "counts": totals,
+        "per_page": pages,
+        "scope": "Counts cover verified checkpoint dash measurements. Each page report lists "
+                 "the individual source IDs. Null counts mean that checkpoint has no dash record.",
+    }
+
+
 def _write_resumable_summary(
     output_path: str,
     manifest: Dict[str, Any],
@@ -387,6 +432,7 @@ def _write_resumable_summary(
     r12_pictures = sum(int(row.get("pictures") or 0) for row in r12_rows)
     # A damaged PDF MuPDF had to repair: one warning for the whole PDF.
     pdf_repair_note = _pdf_repair_warning(page_records)
+    dash_delivery = _checkpoint_dash_delivery(page_records)
     payload = {
         "schema": "bcs.resumable_import_report/1.0",
         "result": "complete" if len(page_records) == len(selected_pages) else "cancelled",
@@ -413,7 +459,9 @@ def _write_resumable_summary(
         "warnings": (
             clip_fill_warnings + text_degrade_warnings + search_text_warnings
             + glyph_code_warnings + r12_pictures + (1 if pdf_repair_note else 0)
+            + dash_delivery["counts"]["approximate"]
         ),
+        "source_dash_delivery": dash_delivery,
         "pdf_repaired": bool(pdf_repair_note),
         "pdf_repair_note": pdf_repair_note,
         "clip_fill_delivery": clip_fill_delivery,
@@ -459,12 +507,12 @@ def _ensure_assembled(
         and _asset_inventory_matches(prior.get("assets"), output.parent)
     ):
         return False
-    _assemble_checkpoints(checkpoints, str(output))
+    inventory = _assemble_checkpoints(checkpoints, str(output))
     manifest["assembled"] = {
         "checkpoint_set_sha256": identity,
         "output_sha256": _sha256(output),
         "page_count": len(checkpoints),
-        "assets": _dxf_asset_inventory(output, output.parent),
+        "assets": inventory,
     }
     _atomic_json(manifest_path, manifest)
     return True
@@ -592,6 +640,7 @@ def _convert_resumable(
             "import_report_path": str(page_stats.get("import_report_path", "")),
             "text_delivery": dict(page_stats.get("text_delivery") or {}),
             "clip_fill_delivery": dict(page_stats.get("clip_fill_delivery") or {}),
+            "source_dash_counts": page_stats.get("source_dash_counts"),
             "text_glyph_codes": dict(page_stats.get("text_glyph_codes") or {}),
             "pdf_repair_warning": str(page_stats.get("pdf_repair_warning") or ""),
             "searchable_text_companions": dict(
@@ -624,6 +673,7 @@ def _convert_resumable(
         "import_report_path": report_path,
         "resumed_pages": resumed_pages,
         "converted_pages": converted_pages,
+        "source_dash_counts": _checkpoint_dash_delivery(records)["counts"],
         "text_delivery": {
             "requested": next(iter(requested)) if len(requested) == 1 else "mixed",
             "delivered": next(iter(delivered)) if len(delivered) == 1 else "mixed",
@@ -793,9 +843,11 @@ def _convert_via_package(
             raise
         export_dxf_ms = (time.perf_counter() - t_phase) * 1000.0
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        dash_counts: dict[str, int] = {}
         write_import_report(
             run,
             report_path,
+            source_dash_counts=dash_counts,
             elapsed_ms=elapsed_ms,
             performance_phases={
                 "run_import_ms": run_import_ms,
@@ -828,6 +880,7 @@ def _convert_via_package(
             "text_items": text_count,
             "import_report_path": report_path,
             "text_delivery": text_delivery,
+            "source_dash_counts": dash_counts,
             # A damaged PDF MuPDF had to repair: delivered, but part of the
             # drawing may be missing ('' for an intact PDF).
             "pdf_repair_warning": pdf_repair_warning_line(run.extraction),

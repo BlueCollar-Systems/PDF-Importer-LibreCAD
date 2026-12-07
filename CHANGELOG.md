@@ -7,6 +7,9 @@ All notable release changes are recorded here.
 - Preserve the source dash lengths, spacing and phase on single diagonal PDF
   strokes written with an implicit SVG line command. The import report lists
   exact strokes and remaining linetype approximations by sheet.
+- Assemble resumable menu imports one checkpoint at a time. The completion
+  dialog reports approximate dash spacing and the combined report links to
+  each page's verified stroke IDs.
 - Speed up opening block-heavy conversions from the LibreCAD importer menu.
   The menu restores the previous Block List filter and keeps the previous
   drawing's block selection.
