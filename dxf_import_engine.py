@@ -25,7 +25,6 @@ import uuid
 import ezdxf
 from ezdxf import bbox as ezdxf_bbox
 from ezdxf.math import Matrix44
-from ezdxf.xref import ConflictPolicy, load_modelspace
 
 # Ensure project root is importable
 _PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -44,6 +43,7 @@ from librecad_pdf_importer.dxf_framing import (
     union_bounds,
 )
 from librecad_pdf_importer.ink_color import rule_identity as ink_rule_identity
+from librecad_pdf_importer.checkpoint_linetypes import load_checkpoint_resources
 from librecad_pdf_importer.native_text_styles import preserve_native_text_styles
 
 
@@ -180,13 +180,13 @@ def _selected_page_indices(input_path: str, config: ImportConfig) -> list[int]:
     return validate_page_indices(configured, page_count)
 
 
-def _load_checkpoint_modelspace(source: Any, target: Any) -> None:
-    """Load isolated page resources and retain the qualified native font name."""
+def _load_checkpoint_modelspace(source: Any, target: Any) -> list[dict]:
+    """Load isolated page resources and retain native font and pen bindings."""
     with preserve_native_text_styles(source, target):
-        load_modelspace(source, target, conflict_policy=ConflictPolicy.XREF_PREFIX)
+        return load_checkpoint_resources(source, target)
 
 
-def _append_checkpoint(source, target, checkpoint: Path, output: Path, next_top, drawing_bounds):
+def _append_checkpoint(source, target, checkpoint: Path, output: Path, next_top, drawing_bounds, pen_warnings):
     target_msp = target.modelspace()
     delivered_asset_root = output.with_name(f"{output.stem}_assets") / "resume"
     for image_definition in source.objects.query("IMAGEDEF"):
@@ -246,7 +246,8 @@ def _append_checkpoint(source, target, checkpoint: Path, output: Path, next_top,
         page_bounds = (0.0, 0.0, 1.0, 1.0)
     framed_bounds = sheet_bounds(saved_extents, page_bounds)
     offset_y = 0.0 if next_top is None else next_top - page_bounds[3]
-    _load_checkpoint_modelspace(source, target)
+    for warning in _load_checkpoint_modelspace(source, target):
+        pen_warnings.append({"checkpoint": checkpoint.name, **warning})
     added = [entity for entity in target_msp if entity.dxf.handle not in before]
     if offset_y:
         transform = Matrix44.translate(0.0, offset_y, 0.0)
@@ -263,7 +264,7 @@ def _append_checkpoint(source, target, checkpoint: Path, output: Path, next_top,
 
 
 
-def _write_checkpoints(checkpoints: list[Path], temporary: Path, output: Path) -> None:
+def _write_checkpoints(checkpoints: list[Path], temporary: Path, output: Path, pen_warnings) -> None:
     target = None
     next_top = None
     drawing_bounds = None
@@ -278,7 +279,7 @@ def _write_checkpoints(checkpoints: list[Path], temporary: Path, output: Path) -
             if target.dxfversion != "AC1009":
                 target.set_raster_variables(frame=0, quality=1, units="mm")
         next_top, drawing_bounds = _append_checkpoint(
-            source, target, checkpoint, output, next_top, drawing_bounds
+            source, target, checkpoint, output, next_top, drawing_bounds, pen_warnings
         )
         # Drawing entities point back to their source document. Release those
         # cycles before loading another potentially large page.
@@ -288,14 +289,14 @@ def _write_checkpoints(checkpoints: list[Path], temporary: Path, output: Path) -
     target.saveas(temporary)
 
 
-def _assemble_checkpoints(checkpoints: list[Path], output_path: str) -> list[dict[str, str]]:
+def _assemble_checkpoints(checkpoints: list[Path], output_path: str, *, pen_warnings=None) -> list[dict[str, str]]:
     if not checkpoints:
         return []
     output = Path(output_path).expanduser().resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(f".{output.stem}.{uuid.uuid4().hex}.partial{output.suffix}")
     try:
-        _write_checkpoints(checkpoints, temporary, output)
+        _write_checkpoints(checkpoints, temporary, output, pen_warnings if pen_warnings is not None else [])
         # The complete target must be collectible before a fresh DXF reader
         # verifies the serialization and its relative external image files.
         gc.collect()
@@ -433,6 +434,7 @@ def _write_resumable_summary(
     # A damaged PDF MuPDF had to repair: one warning for the whole PDF.
     pdf_repair_note = _pdf_repair_warning(page_records)
     dash_delivery = _checkpoint_dash_delivery(page_records)
+    pen_warnings = (manifest.get("assembled") or {}).get("native_linetype_warnings", [])
     payload = {
         "schema": "bcs.resumable_import_report/1.0",
         "result": "complete" if len(page_records) == len(selected_pages) else "cancelled",
@@ -459,9 +461,10 @@ def _write_resumable_summary(
         "warnings": (
             clip_fill_warnings + text_degrade_warnings + search_text_warnings
             + glyph_code_warnings + r12_pictures + (1 if pdf_repair_note else 0)
-            + dash_delivery["counts"]["approximate"]
+            + dash_delivery["counts"]["approximate"] + len(pen_warnings)
         ),
         "source_dash_delivery": dash_delivery,
+        "native_linetype_warnings": pen_warnings,
         "pdf_repaired": bool(pdf_repair_note),
         "pdf_repair_note": pdf_repair_note,
         "clip_fill_delivery": clip_fill_delivery,
@@ -507,12 +510,14 @@ def _ensure_assembled(
         and _asset_inventory_matches(prior.get("assets"), output.parent)
     ):
         return False
-    inventory = _assemble_checkpoints(checkpoints, str(output))
+    pen_warnings = []
+    inventory = _assemble_checkpoints(checkpoints, str(output), pen_warnings=pen_warnings)
     manifest["assembled"] = {
         "checkpoint_set_sha256": identity,
         "output_sha256": _sha256(output),
         "page_count": len(checkpoints),
         "assets": inventory,
+        "native_linetype_warnings": pen_warnings,
     }
     _atomic_json(manifest_path, manifest)
     return True
@@ -674,6 +679,7 @@ def _convert_resumable(
         "resumed_pages": resumed_pages,
         "converted_pages": converted_pages,
         "source_dash_counts": _checkpoint_dash_delivery(records)["counts"],
+        "native_linetype_warnings": (manifest.get("assembled") or {}).get("native_linetype_warnings", []),
         "text_delivery": {
             "requested": next(iter(requested)) if len(requested) == 1 else "mixed",
             "delivered": next(iter(delivered)) if len(delivered) == 1 else "mixed",

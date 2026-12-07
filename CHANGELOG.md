@@ -2,6 +2,16 @@
 
 All notable release changes are recorded here.
 
+## 1.0.122 - 2026-12-07
+
+- Keep the native dash pens on curves in combined drawings and in copies of
+  existing drawings. Direct, layer and block references retain their patterns
+  when LibreCAD opens the DXF and writes a new copy.
+- A conflicting pen in an existing drawing stays intact. If LibreCAD has no
+  equivalent name available, the converter identifies the conflict and keeps
+  the separate PDF drawing. Combined checkpoint reports identify any substitute
+  pen used to retain a sheet with conflicting definitions.
+
 ## 1.0.121 - 2026-12-06
 
 - Preserve the source dash lengths, spacing and phase on single diagonal PDF

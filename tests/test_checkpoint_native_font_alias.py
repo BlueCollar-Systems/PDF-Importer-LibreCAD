@@ -94,7 +94,7 @@ def _checkpoint(path: Path, *, width=0.8, marker="D042", font="unicode",
 def test_plain_xref_prefix_reproduces_the_native_font_fallback(tmp_path):
     source = ezdxf.readfile(_checkpoint(tmp_path / "page_0001.dxf"))
     target = ezdxf.new("R2010")
-    engine.load_modelspace(source, target, conflict_policy=engine.ConflictPolicy.XREF_PREFIX)
+    ezdxf.xref.load_modelspace(source, target, conflict_policy=ezdxf.xref.ConflictPolicy.XREF_PREFIX)
     output = tmp_path / "old-assembly.dxf"
     target.saveas(output)
     reopened = ezdxf.readfile(output)
@@ -319,13 +319,13 @@ def test_changed_imported_style_cannot_be_misidentified_as_the_qualified_source(
     source = _checkpoint(tmp_path / "page_0001.dxf")
     output = tmp_path / "assembled.dxf"
     output.write_bytes(b"PREVIOUS OUTPUT IS PRESERVED\n")
-    real_load = engine.load_modelspace
+    real_load = engine.load_checkpoint_resources
 
     def changed(source_doc, target_doc, **kwargs):
         real_load(source_doc, target_doc, **kwargs)
         target_doc.styles.get("page_0001$0$unicode").dxf.width = 3.5
 
-    monkeypatch.setattr(engine, "load_modelspace", changed)
+    monkeypatch.setattr(engine, "load_checkpoint_resources", changed)
     with pytest.raises(RuntimeError, match="loaded native text-style binding"):
         engine._assemble_checkpoints([source], str(output))
     assert output.read_bytes() == b"PREVIOUS OUTPUT IS PRESERVED\n"
