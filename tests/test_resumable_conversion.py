@@ -415,9 +415,9 @@ def test_completed_resume_reuses_the_verified_assembled_output(
     assemblies: list[list[str]] = []
     real_assemble = dxf_import_engine._assemble_checkpoints
 
-    def counted_assemble(checkpoints, output_path):
+    def counted_assemble(checkpoints, output_path, **kwargs):
         assemblies.append([Path(path).name for path in checkpoints])
-        return real_assemble(checkpoints, output_path)
+        return real_assemble(checkpoints, output_path, **kwargs)
 
     monkeypatch.setattr(dxf_import_engine, "_convert_via_package", _fake_package_worker(calls))
     monkeypatch.setattr(dxf_import_engine, "_assemble_checkpoints", counted_assemble)

@@ -816,6 +816,13 @@ class Pdf2DxfApp(tk.Tk):
                     f"Source dash spacing was preserved on {dash_counts['exact']} strokes and "
                     f"approximated on {dash_counts['approximate']}. See the report for affected sheets."
                 )
+            pen_warnings = stats.get("native_linetype_warnings") or []
+            if pen_warnings:
+                dash_warning = (dash_warning + " " if dash_warning else "") + (
+                    f"LibreCAD used substitute pens for {len(pen_warnings)} conflicting checkpoint "
+                    "linetype definitions. The report identifies each sheet and the pen it uses."
+                )
+            if dash_warning:
                 self._log(dash_warning)
             # Text a font delivered as raw glyph codes: recovered characters
             # came from an installed reference face, not from the PDF, and an

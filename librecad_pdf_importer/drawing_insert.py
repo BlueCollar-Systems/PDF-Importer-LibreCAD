@@ -31,6 +31,7 @@ from .drawing_copy import (
 from .planar_blocks import qualify_planar_insert_repairs
 from .drawing_bounds import document_bounds, merged_bounds
 from .native_text_styles import preserve_native_text_styles
+from .checkpoint_linetypes import NativePenConflict, RestoreNativePens, linetype_pattern_tags, native_pen_identity
 from .native_plot_settings import (
     qualify_native_plot_settings, apply_native_plot_settings, native_plot_callback_sequence,
     check_native_plot_rehome,
@@ -583,7 +584,17 @@ def _semantic(entity, document, ancestors, depth, cache=None):
                 # description may differ; retain the role and all paint data.
                 data.pop("description", None)
                 data["builtin_role"] = "CONTINUOUS"
+            elif field == "linetype" and (native := native_pen_identity(resource)) is not None:
+                # Equivalent stock aliases must select the same native pen.
+                # A descriptive label does not affect either CAD renderer.
+                data.pop("description", None)
+                data["native_pen"] = native[0]
             if field == "layer":
+                pen_name = data.get("linetype")
+                if pen_name and pen_name in document.linetypes:
+                    native = native_pen_identity(document.linetypes.get(pen_name))
+                    if native is not None:
+                        data["linetype"] = native
                 for reference, expected_type in (("material_handle", "MATERIAL"),
                                                   ("plotstyle_handle", "ACDBPLACEHOLDER")):
                     handle = data.pop(reference, None)
@@ -592,8 +603,10 @@ def _semantic(entity, document, ancestors, depth, cache=None):
                             document, handle, expected_type, cache)
             resources[field] = _plain(data)
             if field == "linetype":
+                effective = native_pen_identity(resource)
+                tags = effective[1][1] if effective is not None else linetype_pattern_tags(resource)
                 resources["linetype_pattern"] = [(t.code, _plain(t.value))
-                    for t in resource.pattern_tags.tags]
+                    for t in tags]
         elif name is not None:
             resources[field] = name
     extra = []
@@ -873,9 +886,13 @@ def insert_into_saved_drawing_copy(
         block = document.blocks.new(block_name)
         loader = xref.Loader(source, document, conflict_policy=xref.ConflictPolicy.XREF_PREFIX)
         loader.load_modelspace(target_layout=block)
+        loader.add_command(RestoreNativePens(source, document, require_native=True))
         cancelled()
         with preserve_native_text_styles(source, document, xref_prefix=prefix):
-            loader.execute(xref_prefix=prefix)
+            try:
+                loader.execute(xref_prefix=prefix)
+            except NativePenConflict as exc:
+                raise DrawingCopyError(str(exc)) from exc
         _check_base_state(document, base_state)
         _check_dictionaries(document, base_dictionaries)
         _check_headers(document, base_headers)
