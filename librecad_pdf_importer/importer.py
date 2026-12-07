@@ -612,6 +612,43 @@ def drawing_scale_line(
     )
 
 
+def _source_dash_report(qualification: dict, verified_export: Optional[tuple]) -> dict:
+    if verified_export is None:
+        return {**qualification, "status": "source_qualification_only"}
+
+    mapped, exact_by_page = verified_export
+    totals = {"exact": 0, "approximate": 0, "mapping_disabled": 0}
+    pages = []
+    for page in qualification["per_page"]:
+        number = page["page"]
+        candidates = set(page["exact_straight_source_ids"]) | set(page["native_linetype_source_ids"])
+        exact = sorted(exact_by_page.get(number, ()))
+        remaining = sorted(candidates.difference(exact))
+        counts = {
+            "exact": len(exact),
+            "approximate": len(remaining) if mapped else 0,
+            "mapping_disabled": 0 if mapped else len(remaining),
+        }
+        for key, count in counts.items():
+            totals[key] += count
+        pages.append({
+            "page": number,
+            "counts": counts,
+            "exact_straight_source_ids": exact,
+            "native_linetype_source_ids": remaining if mapped else [],
+            "mapping_disabled_source_ids": [] if mapped else remaining,
+        })
+    return {
+        "status": "verified_export",
+        "mapping_enabled": mapped,
+        "counts": totals,
+        "per_page": pages,
+        "scope": "Exact counts cover source-phased dash intervals verified in the saved DXF. "
+                 "Approximate strokes use the host linetype fallback. The mapping-disabled count "
+                 "covers source dashes exported with dash mapping turned off.",
+    }
+
+
 def write_import_report(
     run: ImportRun,
     output_path: str,
@@ -713,28 +750,32 @@ def write_import_report(
     # were proven is a clean delivery; only an unproven one warns.
     glyph_code_delivery = extraction.glyph_code_delivery()
     glyph_code_warnings = int(glyph_code_delivery["unproven"])
+    extraction_summary = extraction.summary()
+    result_status = str(getattr(run.config, "_result_status", "pending_export"))
+    dash_export = None
+    if result_status == "success" and not terminal_failure:
+        dash_export = getattr(run.config, "_source_dash_export", None)
     extra = {
-        "result_status": str(
-            getattr(run.config, "_result_status", "pending_export")
-        ),
+        "result_status": result_status,
         "resolved_scale": resolved_scale,
         "scale_hints": {
             **scale_hints,
             "alternate_scale_factors": sorted(alternate_factors),
         },
-        "auto_mode": extraction.summary().get("auto_mode"),
+        "auto_mode": extraction_summary.get("auto_mode"),
         # Pictures DXF R12 left out are not placed: never counted as placements.
         "image_delivery": image_delivery_after_r12(
-            extraction.summary().get("image_delivery"), r12_pictures_omitted
+            extraction_summary.get("image_delivery"), r12_pictures_omitted
         ),
         "final_rect_paint_delivery": list(getattr(run.config, "_final_rect_paint_deliveries", ()) or ()),
         "clip_fill_delivery": clip_fill_delivery,
+        "source_dash_delivery": _source_dash_report(extraction_summary["source_dash_delivery"], dash_export),
         "source_stroke_ink_delivery": list(getattr(run.config, "_source_capsule_deliveries", ()) or ()),
         "source_blend_display_delivery": list(getattr(run.config, "_nontext_composite_deliveries", ()) or ()),
         # Source colours the exporter delivered as exact black (LibreCAD draws
         # only exact black in its foreground colour), with counts per page.
         "ink_color_delivery": list(getattr(run.config, "_ink_color_deliveries", ()) or ()),
-        "source_stroke_ink_plan": extraction.summary().get("source_stroke_ink_plan"),
+        "source_stroke_ink_plan": extraction_summary.get("source_stroke_ink_plan"),
         "model_3d_intent": analyze_model3d_intent(
             text_items,
             host_supports_3d=False,
@@ -991,6 +1032,17 @@ def write_import_report(
         layer = f"P###_{R12_PICTURES_OMITTED_LAYER}"
         report.extra["human_summary"] = str(report.extra.get("human_summary") or "").replace(
             layer.replace("_", " "), layer
+        )
+
+    dash_counts = extra["source_dash_delivery"].get("counts", {})
+    if dash_counts.get("approximate"):
+        report.extra["human_summary"] += (
+            f" Source dash spacing was preserved on {dash_counts['exact']} strokes and approximated "
+            f"on {dash_counts['approximate']}. See source_dash_delivery for sheets and source IDs."
+        )
+    if dash_counts.get("mapping_disabled"):
+        report.extra["human_summary"] += (
+            f" Dash mapping was disabled for {dash_counts['mapping_disabled']} source strokes."
         )
 
     provenance_objects = list(getattr(run.config, "_source_provenance_objects", []) or [])

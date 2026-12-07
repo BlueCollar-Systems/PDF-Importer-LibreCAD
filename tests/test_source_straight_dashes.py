@@ -1,12 +1,16 @@
 from copy import deepcopy
+import json
+import math
 
 import ezdxf
 import pymupdf as fitz
 import pytest
 
 from pdfcadcore.primitive_extractor import extract_page
+from pdfcadcore.import_config import ImportConfig
+from librecad_pdf_importer.importer import ImportRun, write_import_report
 from librecad_pdf_importer.core.document import ExtractionOptions, extract_document
-from librecad_pdf_importer.core.source_line_dashes import bind_source_line_dashes, dash_intervals
+from librecad_pdf_importer.core.source_line_dashes import _literal_line, bind_source_line_dashes, dash_intervals
 from librecad_pdf_importer.exporters.dxf_exporter import (
     DxfExportOptions, export_to_dxf, _add_source_dash_block,
     _verify_serialized_source_dash_blocks,
@@ -26,6 +30,96 @@ def test_phase_and_odd_array_repetition_are_not_linetype_guesses():
     assert dash_intervals(30, (6, 4), 3) == ((0, 3), (7, 13), (17, 23), (27, 30))
     assert dash_intervals(16, (3, 2, 1), 0) == ((0, 3), (5, 6), (9, 11), (12, 15))
     assert dash_intervals(30, (6, 4), -2) == ((2, 8), (12, 18), (22, 28))
+
+
+@pytest.mark.parametrize(("path", "expected"), [
+    ("M10 20 70 100", ((10, 20), (70, 100))),
+    ("m10 20 70 100", None),  # Implicit relative coordinates are outside this proof.
+    ("M10 20 70 100 80 40", None),
+    ("M10 20 70 100Z", None),
+    ("M10 20Q20 40 70 100", None),
+    ("M10 20M70 100", None),
+    ("m10 20l60 80", ((10, 20), (70, 100))),  # Existing explicit relative command.
+])
+def test_one_implicit_absolute_line_is_distinct_from_other_paths(path, expected):
+    assert _literal_line(path) == expected
+
+
+def test_coincident_implicit_diagonals_keep_paint_order_color_caps_and_phase(tmp_path):
+    source = tmp_path / "diagonals.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=200, height=160)
+    start, end = (10, 20), (70, 100)
+    for color, pattern, cap in [((1, 0, 0), "[6 4] 3", 0), ((0, 1, 0), "[8 2] 1", 2)]:
+        page.draw_line(start, end, color=color, dashes=pattern, lineCap=cap)
+    doc.save(source)
+    data = extract_page(page, 1)
+    proofs = bind_source_line_dashes(page, data, 1, True)
+    assert len(proofs) == 2
+    red, green = [proofs[primitive.id] for primitive in data.primitives]
+    assert [(p.source_seqno, p.line_cap, p.phase_pdf, p.pattern_pdf) for p in (red, green)] == [
+        (0, 0, 3, (6, 4)), (1, 2, 1, (8, 2))]
+    mm = 25.4 / 72
+    assert [math.dist(*p.segments_model[0]) for p in (red, green)] == pytest.approx([3*mm, 7*mm])
+    # Clip and reverse the centerline without changing where the PDF's dash cycle begins.
+    primitive = data.primitives[0]
+    a, b = primitive.points
+    primitive.points = [tuple(x + t * (y - x) for x, y in zip(a, b)) for t in (.7, .1)]
+    clipped = bind_source_line_dashes(page, data, 1, True)[primitive.id]
+    assert clipped.visible_source_interval == pytest.approx((.1,.7))
+    assert math.dist(*clipped.segments_model[0]) == pytest.approx(3*mm)
+    doc.close()
+
+    output = tmp_path / "diagonals.dxf"
+    with extract_document(str(source), ExtractionOptions(pages="1", import_mode="vector")) as extraction:
+        export_to_dxf(extraction, str(output), DxfExportOptions(include_text=False))
+    drawing = ezdxf.readfile(output)
+    parents = list(drawing.modelspace().query("INSERT"))
+    assert [parent.dxf.true_color for parent in parents] == [0xff0000, 0x00ff00]
+    for parent, proof in zip(parents, (red, green), strict=True):
+        lines = list(drawing.blocks[parent.dxf.name].query("LINE"))
+        assert len(lines) == len(proof.segments_model)
+        for line, (a, b) in zip(lines, proof.segments_model, strict=True):
+            assert (line.dxf.start.x, line.dxf.start.y) == pytest.approx(a)
+            assert (line.dxf.end.x, line.dxf.end.y) == pytest.approx(b)
+
+
+@pytest.mark.parametrize(("version", "map_dashes", "expected"), [
+    ("R2010", True, (2, 1, 0)),
+    ("R12", True, (1, 2, 0)),  # R12 cannot emit the qualified round-dot hatch.
+    ("R2010", False, (0, 0, 3)),
+])
+def test_customer_report_distinguishes_saved_dashes_from_native_fallback(tmp_path, version, map_dashes, expected):
+    source = tmp_path / "report-dashes.pdf"
+    with fitz.open() as doc:
+        page = doc.new_page(width=200, height=160)
+        page.draw_line((10, 20), (70, 100), dashes="[6 4] 3")
+        page.draw_line((20, 50), (120, 50), dashes="[20 3 0 3] 0", lineCap=1, width=2)
+        shape = page.new_shape()
+        shape.draw_polyline([(10, 120), (60, 120), (60, 140)])
+        shape.finish(dashes="[6 4] 0", closePath=False)
+        shape.commit()
+        doc.save(source)
+    config = ImportConfig()
+    with extract_document(str(source), ExtractionOptions(pages="1", import_mode="vector")) as extraction:
+        run = ImportRun(extraction, config)
+        path = tmp_path / "import_report.json"
+        write_import_report(run, str(path))
+        assert json.loads(path.read_bytes())["extra"]["source_dash_delivery"]["status"] == "source_qualification_only"
+        export_to_dxf(extraction, str(tmp_path / "drawing.dxf"), DxfExportOptions(
+            dxf_version=version, map_dashes=map_dashes, provenance_opts=config))
+        write_import_report(run, str(path))
+        extra = json.loads(path.read_bytes())["extra"]
+        delivery = extra["source_dash_delivery"]
+        assert delivery["status"] == "verified_export" and delivery["mapping_enabled"] == map_dashes
+        assert len(delivery["per_page"]) == 1
+        detail = delivery["per_page"][0]
+        counts = dict(zip(("exact", "approximate", "mapping_disabled"), expected, strict=True))
+        assert detail["page"] == 1 and delivery["counts"] == detail["counts"] == counts
+        groups = [detail[key] for key in ("exact_straight_source_ids", "native_linetype_source_ids", "mapping_disabled_source_ids")]
+        assert tuple(map(len, groups)) == expected
+        assert set().union(*groups) == {p.id for p in extraction.pages[0].page_data.primitives if p.dash_pattern}
+        assert ("approximated" if map_dashes else "Dash mapping was disabled") in extra["human_summary"]
 
 
 @pytest.mark.parametrize("position", [0, .5, 1])

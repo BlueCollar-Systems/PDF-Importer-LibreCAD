@@ -51,6 +51,9 @@ def _literal_line(path):
             end = (float(tokens[4]) + (x if command == "h" else 0), y)
         elif len(tokens) == 5 and command in {"V", "v"}:
             end = (x, float(tokens[4]) + (y if command == "v" else 0))
+        elif len(tokens) == 5 and tokens[0] == "M" and re.fullmatch(_NUMBER, command):
+            # SVG treats the next coordinate pair after an absolute moveto as L.
+            end = (float(command), float(tokens[4]))
         elif len(tokens) == 6 and command in {"L", "l"}:
             end = (float(tokens[4]) + (x if command == "l" else 0),
                    float(tokens[5]) + (y if command == "l" else 0))

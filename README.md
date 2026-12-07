@@ -95,7 +95,7 @@ Windows candidate still needs a fresh LibreCAD desktop open/save/reopen check.
 ## Features
 
 - Extracts lines, polylines, arcs, circles, rectangles, and closed loops
-- Preserves stroke colors, line widths, and dash patterns
+- Preserves stroke colors and line widths. Source-verified straight dashes retain their original spacing as editable geometry. The import report lists exact strokes and native linetype approximations by sheet under `source_dash_delivery`.
 - Imports text with font size and rotation
 - Text rendering always at maximum fidelity (no quality dials)
 - **Professional import (GUI)**: Auto mode only — picks vector/raster/hybrid per page internally
@@ -751,7 +751,7 @@ pdfcadcore/           Shared PDF extraction core
 | Native LibreCAD fonts and Labels | Editable words use a LibreCAD LFF font and may look different from the PDF. Exact look preserves the original letter shapes as outlines. Representable outline and raster fallbacks can carry the exact string on the frozen `P###_TEXT_SEARCH` layer. In LibreCAD 2.2 the strings are searchable in the DXF file. Thaw the layer for access in another host and enable its print flag to plot it. Pre-R2007 files encode text as cp1252 with DXF escapes for other characters. |
 | Damaged or unusable source fonts | Exact-font structural representations are never certified without item-specific impossibility evidence. Without that evidence the item is still delivered (item Raster patch, then visible `TEXT` on `P###_TEXT_DEGRADED`, then a reported drop), but it stays `verified: false`, is listed in `extra.text_items_degraded`, and keeps the sheet out of certification |
 | DXF version | R2010 is the recommended default; R12 has no serialized `BLOCK_RECORD`, which is explicitly excluded from durable support identity |
-| LibreCAD native save linetypes | When LibreCAD saves a DXF, its native writer rewrites three fine custom dash patterns to built-in linetypes and adds its 27 standard linetypes. Keep the original generated DXF alongside any host-saved copy |
+| LibreCAD native Save As linetypes | LibreCAD can rewrite named linetype definitions and their per-entity scales. This can change how another CAD program draws approximate strokes. Keep the original generated DXF and its asset directory for interchange. The import report identifies strokes that use approximate spacing. |
 | Legacy hosts | LibreCAD/DXF consumer behavior outside the tested matrix is expected-only until verified |
 
 ## License

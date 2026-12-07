@@ -5051,6 +5051,7 @@ def _export_to_dxf_impl(
         opts.provenance_opts._source_capsule_deliveries = []  # noqa: B010
         opts.provenance_opts._nontext_composite_deliveries = []  # noqa: B010
         opts.provenance_opts._ink_color_deliveries = []  # noqa: B010
+        opts.provenance_opts._source_dash_export = None  # Set only after serialized verification.
         opts.provenance_opts._r12_pictures_omitted = []  # noqa: B010
         opts.provenance_opts._librecad_editable_text = bool(  # noqa: B010
             opts.librecad_editable_text
@@ -5124,6 +5125,7 @@ def _export_to_dxf_impl(
     cancel_requested = getattr(opts.provenance_opts, "_cancel_requested", None)
     progress_callback = getattr(opts.provenance_opts, "_progress_callback", None)
     source_dash_expectations = []
+    exact_dash_ids_by_page = {}
     capsule_records = []
     capsule_expectations = []
     composite_records = []
@@ -5281,6 +5283,8 @@ def _export_to_dxf_impl(
                 attribs = _visible_ink_attribs(doc, attribs)
                 expected = _add_source_dash_block(doc, msp, primitive, source_dash, attribs, dy)
                 source_dash_expectations.append(expected)
+                if opts.provenance_opts is not None:
+                    exact_dash_ids_by_page.setdefault(primitive.page_number, []).append(primitive.id)
                 _note_ink_remap(ink_remaps, page.page_data.page_number, "strokes", source_stroke_rgb)
                 _note_paint_encoding(ink_remaps, page.page_data.page_number, "strokes",
                                      source_stroke_rgb, no_true_color=no_true_color, text=True)
@@ -6377,6 +6381,7 @@ def _export_to_dxf_impl(
         opts.provenance_opts._source_capsule_deliveries = capsule_records  # noqa: B010
         opts.provenance_opts._nontext_composite_deliveries = composite_records  # noqa: B010
         opts.provenance_opts._ink_color_deliveries = _ink_remap_records(ink_remaps)  # noqa: B010
+        opts.provenance_opts._source_dash_export = (opts.map_dashes, exact_dash_ids_by_page)
         opts.provenance_opts._r12_pictures_omitted = [  # noqa: B010
             dict(row) for row in r12_pictures_omitted
         ]
