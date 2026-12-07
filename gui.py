@@ -809,6 +809,14 @@ class Pdf2DxfApp(tk.Tk):
             r12_picture_warning = str(stats.get("r12_picture_warning") or "")
             if r12_picture_warning:
                 self._log(r12_picture_warning)
+            dash_counts = stats.get("source_dash_counts") or {}
+            dash_warning = ""
+            if dash_counts.get("approximate"):
+                dash_warning = (
+                    f"Source dash spacing was preserved on {dash_counts['exact']} strokes and "
+                    f"approximated on {dash_counts['approximate']}. See the report for affected sheets."
+                )
+                self._log(dash_warning)
             # Text a font delivered as raw glyph codes: recovered characters
             # came from an installed reference face, not from the PDF, and an
             # unproven span is still on the drawing as raw codes. Either way
@@ -862,7 +870,7 @@ class Pdf2DxfApp(tk.Tk):
                 self._log(LIBRECAD_NOT_FOUND_TIP)
 
             # The sheet exported, so this is a warning, never an error box.
-            done_with_warnings = bool(degraded_count or pdf_repair_warning)
+            done_with_warnings = bool(degraded_count or pdf_repair_warning or dash_warning)
             show_done = messagebox.showwarning if done_with_warnings else messagebox.showinfo
             self.after(0, lambda: show_done(
                 "Done with warnings" if done_with_warnings else "Done",
@@ -884,6 +892,7 @@ class Pdf2DxfApp(tk.Tk):
                  f"Output: {output_path}"
                 + (f"\n\n{scale_line}" if scale_line else "")
                 + (f"\n\n{clip_fill_warning}" if clip_fill_warning else "")
+                + (f"\n\n{dash_warning}" if dash_warning else "")
                 + (f"\n\n{r12_picture_warning}" if r12_picture_warning else "")
                 + (f"\n\n{glyph_code_warning}" if glyph_code_warning else "")
                 + (f"\n\n{search_text_warning}" if search_text_warning else "")

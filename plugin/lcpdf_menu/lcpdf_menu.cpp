@@ -26,6 +26,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QMetaObject>
 #include <QPointer>
@@ -34,6 +35,7 @@
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QStringList>
 #include <QTextStream>
@@ -447,6 +449,27 @@ HandoffResult waitForHandoff(QWidget *parent, const QString &handoffPath, qint64
     return result;
 }
 
+bool hasManyBlocks(const QString &path) {
+    QFile drawing(path);
+    if (!drawing.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    // Check the beginning of the ASCII DXF. The stock writer can put 2 in
+    // the BLOCK_RECORD table header even when it contains thousands of rows.
+    QByteArray prefix = drawing.read(2 * 1024 * 1024);
+    prefix.replace("\r\n", "\n");
+    return prefix.count("\nBLOCK_RECORD\n") >= 512 || prefix.count("\nBLOCK\n") >= 512;
+}
+
+QLineEdit *blockListFilter(QObject *window) {
+    QWidget *blockList = window->findChild<QWidget *>(QStringLiteral("Block"));
+    if (!blockList || !blockList->inherits("QG_BlockWidget")) {
+        return nullptr;
+    }
+    const auto edits = blockList->findChildren<QLineEdit *>(QString(), Qt::FindDirectChildrenOnly);
+    return edits.size() == 1 ? edits.first() : nullptr;
+}
+
 bool openInLibreCad(QWidget *parent, const QString &dxfPath, bool fitDrawing = false) {
     // QC_ApplicationWindow::slotFileOpen(const QString&) is a public slot and
     // is exactly what File > Open / drag-and-drop use. Queue it so it runs
@@ -454,14 +477,29 @@ bool openInLibreCad(QWidget *parent, const QString &dxfPath, bool fitDrawing = f
     const QString nativePath = QDir::toNativeSeparators(dxfPath);
     for (QObject *target = parent; target != nullptr; target = target->parent()) {
         if (target->metaObject()->indexOfSlot("slotFileOpen(QString)") >= 0) {
-            if (fitDrawing) {
+            const bool filterBlocks = hasManyBlocks(dxfPath);
+            if (fitDrawing || filterBlocks) {
                 QPointer<QObject> window(target);
-                QTimer::singleShot(0, target, [window, nativePath]() {
-                    if (!window || !QMetaObject::invokeMethod(window, "slotFileOpen", Qt::DirectConnection,
-                                                               Q_ARG(QString, nativePath))) {
-                        return;
+                QTimer::singleShot(0, target, [window, nativePath, fitDrawing, filterBlocks]() {
+                    // LibreCAD resizes its block list after every added definition.
+                    // Hide the rows during the synchronous open, then restore the search.
+                    const QString temporaryFilter = QStringLiteral("BCS_NO_LIST_MATCH");
+                    QPointer<QLineEdit> filter(filterBlocks ? blockListFilter(window) : nullptr);
+                    const QString previousFilter = filter ? filter->text() : QString();
+                    if (filter) {
+                        // The old tab is still active. Changing its block visibility
+                        // here would discard its selected rows. The new document's
+                        // blockAdded listener reads the filter text on every insertion.
+                        const QSignalBlocker keepPreviousDrawing(filter);
+                        filter->setText(temporaryFilter);
+                        trace(QStringLiteral("temporarily filtering the native block list"));
                     }
-                    if (!window) {
+                    const bool opened = window && QMetaObject::invokeMethod(window, "slotFileOpen",
+                        Qt::DirectConnection, Q_ARG(QString, nativePath));
+                    if (filter && filter->text() == temporaryFilter) {
+                        filter->setText(previousFilter);
+                    }
+                    if (!opened || !window || !fitDrawing) {
                         return;
                     }
                     // v2.2.1.5's official QG_ActionHandler exposes this slot.

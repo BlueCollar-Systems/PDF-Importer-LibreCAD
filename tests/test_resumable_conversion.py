@@ -148,6 +148,76 @@ def _fake_package_worker(calls: list[int]):
     return worker
 
 
+def test_assembly_releases_inputs_before_next_read_and_target_before_verification(tmp_path, monkeypatch):
+    import weakref
+
+    pages = [tmp_path / f"page_{i}.dxf" for i in range(4)]
+    for i, page in enumerate(pages):
+        _write_checkpoint(str(page), i)
+    real_read, real_new = ezdxf.readfile, ezdxf.new
+    source_refs, target_refs = [], []
+
+    def observed_new(*args, **kwargs):
+        document = real_new(*args, **kwargs)
+        target_refs.append(weakref.ref(document))
+        return document
+
+    def observed_read(path):
+        assert not any(ref() is not None for ref in source_refs)
+        if path not in pages:
+            assert target_refs and all(ref() is None for ref in target_refs)
+        document = real_read(path)
+        if path in pages:
+            source_refs.append(weakref.ref(document))
+        return document
+
+    monkeypatch.setattr(ezdxf, "new", observed_new)
+    monkeypatch.setattr(ezdxf, "readfile", observed_read)
+    output = tmp_path / "complete.dxf"
+    dxf_import_engine._assemble_checkpoints(pages, str(output))
+    assert len(source_refs) == len(pages)
+    assert len(real_read(output).modelspace()) == len(pages)
+
+
+def test_failed_verification_preserves_output_and_reuses_dash_ledgers_on_retry(tmp_path, monkeypatch):
+    source = tmp_path / "three.pdf"
+    _write_source_pdf(source)
+    output = tmp_path / "assembled.dxf"
+    _write_checkpoint(str(output), 9)
+    prior = output.read_bytes()
+    calls = []
+    worker = _fake_package_worker(calls)
+
+    def checkpoint(*args, **kwargs):
+        result = worker(*args, **kwargs)
+        result["source_dash_counts"] = {"exact": 2, "approximate": 1, "mapping_disabled": 0}
+        return result
+
+    original = dxf_import_engine._dxf_asset_inventory
+
+    def reject_final(drawing, root):
+        if ".partial." in drawing.name:
+            raise OSError("synthetic verification failure")
+        return original(drawing, root)
+
+    monkeypatch.setattr(dxf_import_engine, "_convert_via_package", checkpoint)
+    monkeypatch.setattr(dxf_import_engine, "_dxf_asset_inventory", reject_final)
+    with pytest.raises(OSError, match="synthetic verification failure"):
+        dxf_import_engine.convert(str(source), str(output), resumable=True)
+    assert output.read_bytes() == prior
+    assert not list(tmp_path.glob("*.partial.dxf"))
+    assert calls == [0, 1, 2]
+    monkeypatch.setattr(dxf_import_engine, "_dxf_asset_inventory", original)
+    result = dxf_import_engine.convert(str(source), str(output), resumable=True)
+    assert calls == [0, 1, 2] and result["resumed_pages"] == 3
+    assert result["source_dash_counts"] == {"exact": 6, "approximate": 3, "mapping_disabled": 0}
+    report = json.loads(Path(result["import_report_path"]).read_text())
+    assert report["source_dash_delivery"]["counts"] == result["source_dash_counts"]
+    assert report["warnings"] == 3
+    assert [page["page"] for page in report["source_dash_delivery"]["per_page"]] == [1, 2, 3]
+    assert [page["report"] for page in report["source_dash_delivery"]["per_page"]] == report["page_reports"]
+
+
 def test_resumable_conversion_checkpoints_and_skips_certified_pages(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
