@@ -81,6 +81,8 @@ int main(int argc, char **argv) {
         target.close();
 
         FakeLibreCadWindow window;
+        const QString previousFilter = QStringLiteral("Column*");
+        window.blockList.filter.setText(previousFilter);
         window.show();
         plugin->execComm(nullptr, &window, QStringLiteral("Import PDF (BlueCollar)..."));
 
@@ -95,6 +97,11 @@ int main(int argc, char **argv) {
         if (QDir::cleanPath(QDir::fromNativeSeparators(window.openedPath))
                 .compare(QDir::cleanPath(expectedDxf), Qt::CaseInsensitive) != 0) {
             return fail("plugin opened the wrong file: " + window.openedPath);
+        }
+        const QString expectedFilter = args.contains(QStringLiteral("--expect-block-filter"))
+            ? QStringLiteral("BCS_NO_LIST_MATCH") : previousFilter;
+        if (window.filterDuringOpen != expectedFilter || window.blockList.filter.text() != previousFilter) {
+            return fail("block list search incorrect during or after file open");
         }
         QTextStream(stdout) << "e2e handoff opened: " << window.openedPath << "\n";
     }

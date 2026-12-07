@@ -376,6 +376,13 @@ LibreCAD's **Plugins** menu has:
 | `Import PDF into Saved Drawing Copy (BlueCollar)...` | Choose a saved DXF after saving current edits. Creates a new editable copy with the PDF at 0,0 and drawing-unit conversion; preserves the original. |
 | `PDF Importer Settings (BlueCollar)...` | Shows which importer the menu starts; pin another `lcpdf-gui.exe` / `launch_lcpdf_gui.pyw`, or go back to the installed one. |
 
+When the importer detects many block definitions, the menu temporarily filters
+LibreCAD’s Block List to speed up opening, then restores your previous search.
+To reopen a large saved DXF yourself in LibreCAD 2.2.1.5, open **Block List**,
+enter a search that matches no block, then choose **File > Open**. Clear the
+search once the filename appears in the drawing title. Keep the DXF and its
+asset directory together so its images still appear.
+
 How it works: the plugin (`plugin/lcpdf_menu`, GPL-2.0-or-later) starts
 `lcpdf-gui.exe --librecad-handoff <temp file>` and shows a small "waiting"
 dialog (with **Stop Waiting**) while you work in the importer. The importer

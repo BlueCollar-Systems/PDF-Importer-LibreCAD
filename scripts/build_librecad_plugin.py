@@ -214,17 +214,24 @@ def smoke_plugin(dll: Path, qt_root: Path | None = None, *, e2e: bool = True) ->
         environment.pop(key, None)
     command = [str(harness), str(dll)]
     with tempfile.TemporaryDirectory(prefix="lcpdf_plugin_smoke_") as tmp:
+        commands = [command]
         if e2e:
             dxf = Path(tmp).resolve() / "handoff sample \u00e9.dxf"
             dxf.write_text("0\nEOF\n", encoding="ascii")
-            command += ["--e2e", sys.executable, str(PLUGIN_SRC / "smoke" / "fake_importer.py"), str(dxf)]
-        result = subprocess.run(command, env=environment, capture_output=True, text=True,
-                                encoding="utf-8", errors="replace", timeout=120)
-    print(result.stdout.strip().encode("ascii", "backslashreplace").decode("ascii"))
-    if result.returncode != 0 or "PLUGIN SMOKE OK" not in result.stdout:
-        raise PluginBuildError(
-            f"plugin smoke failed (exit {result.returncode}): {result.stderr.strip()}"
-        )
+            blocks = Path(tmp) / "many blocks.dxf"
+            entries = "".join(f"0\nBLOCK_RECORD\n2\nBlock_{i}\n" for i in range(600))
+            blocks.write_text("0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nBLOCK_RECORD\n70\n2\n"
+                              + entries + "0\nENDTAB\n0\nENDSEC\n0\nEOF\n", encoding="ascii")
+            handoff = [*command, "--e2e", sys.executable, str(PLUGIN_SRC / "smoke" / "fake_importer.py")]
+            commands = [[*handoff, str(dxf)], [*handoff, str(blocks), "--expect-block-filter"]]
+        for smoke_command in commands:
+            result = subprocess.run(smoke_command, env=environment, capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace", timeout=120)
+            print(result.stdout.strip().encode("ascii", "backslashreplace").decode("ascii"))
+            if result.returncode != 0 or "PLUGIN SMOKE OK" not in result.stdout:
+                raise PluginBuildError(
+                    f"plugin smoke failed (exit {result.returncode}): {result.stderr.strip()}"
+                )
 
 
 def main(argv: list[str] | None = None) -> int:
