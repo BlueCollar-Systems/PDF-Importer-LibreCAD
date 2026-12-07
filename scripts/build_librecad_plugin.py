@@ -218,7 +218,7 @@ def smoke_plugin(dll: Path, qt_root: Path | None = None, *, e2e: bool = True) ->
         if e2e:
             dxf = Path(tmp).resolve() / "handoff sample \u00e9.dxf"
             dxf.write_text("0\nEOF\n", encoding="ascii")
-            blocks = Path(tmp) / "many blocks.dxf"
+            blocks = dxf.with_name("many blocks.dxf")
             entries = "".join(f"0\nBLOCK_RECORD\n2\nBlock_{i}\n" for i in range(600))
             blocks.write_text("0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nBLOCK_RECORD\n70\n2\n"
                               + entries + "0\nENDTAB\n0\nENDSEC\n0\nEOF\n", encoding="ascii")
