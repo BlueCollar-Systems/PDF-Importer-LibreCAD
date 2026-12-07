@@ -35,6 +35,7 @@
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QStringList>
 #include <QTextStream>
@@ -486,6 +487,10 @@ bool openInLibreCad(QWidget *parent, const QString &dxfPath, bool fitDrawing = f
                     QPointer<QLineEdit> filter(filterBlocks ? blockListFilter(window) : nullptr);
                     const QString previousFilter = filter ? filter->text() : QString();
                     if (filter) {
+                        // The old tab is still active. Changing its block visibility
+                        // here would discard its selected rows. The new document's
+                        // blockAdded listener reads the filter text on every insertion.
+                        const QSignalBlocker keepPreviousDrawing(filter);
                         filter->setText(temporaryFilter);
                         trace(QStringLiteral("temporarily filtering the native block list"));
                     }

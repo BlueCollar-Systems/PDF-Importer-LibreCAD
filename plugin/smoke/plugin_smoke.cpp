@@ -83,6 +83,13 @@ int main(int argc, char **argv) {
         FakeLibreCadWindow window;
         const QString previousFilter = QStringLiteral("Column*");
         window.blockList.filter.setText(previousFilter);
+        QStringList previousSelection{QStringLiteral("Column A"), QStringLiteral("Column B")};
+        QObject::connect(&window.blockList.filter, &QLineEdit::textChanged, &window,
+                         [&](const QString &text) {
+            if (window.openedPath.isEmpty() && text != previousFilter) {
+                previousSelection.clear();
+            }
+        });
         window.show();
         plugin->execComm(nullptr, &window, QStringLiteral("Import PDF (BlueCollar)..."));
 
@@ -102,6 +109,9 @@ int main(int argc, char **argv) {
             ? QStringLiteral("BCS_NO_LIST_MATCH") : previousFilter;
         if (window.filterDuringOpen != expectedFilter || window.blockList.filter.text() != previousFilter) {
             return fail("block list search incorrect during or after file open");
+        }
+        if (previousSelection.size() != 2) {
+            return fail("temporary search changed the previous drawing's selected blocks");
         }
         QTextStream(stdout) << "e2e handoff opened: " << window.openedPath << "\n";
     }
