@@ -1,6 +1,8 @@
 """Keep LibreCAD 2.2's native named dash pens when importing DXF checkpoints."""
+from contextlib import contextmanager
+
 from ezdxf.entities.dimstyle import DIM_LINETYPE_ATTRIBS
-from ezdxf.xref import ConflictPolicy, Loader, LoadingCommand
+from ezdxf.xref import ConflictPolicy, Loader, LoadingCommand, get_unique_table_name
 
 
 # Unlike a DXF table reader, RS_FilterDXFRW::nameToLineType uses a finite
@@ -160,11 +162,46 @@ def _bind_available(table, entry, candidates):
     return None
 
 
+@contextmanager
+def _isolate_special_pen_layers(source):
+    """XREF shares layer 0 and DEFPOINTS. Keep the incoming page's own pen."""
+    changed = []
+    temporary_layers = []
+    try:
+        for name in ("0", "DEFPOINTS"):
+            if name not in source.layers:
+                continue
+            original = source.layers.get(name)
+            if original.dxf.linetype.upper() not in _PEN_ROLE:
+                continue
+            scoped = get_unique_table_name(name, "BCS_LAYER", source.layers)
+            source.layers.duplicate_entry(name, scoped)
+            temporary_layers.append(scoped)
+            # Nested block members on layer 0 still inherit the INSERT's layer.
+            # DEFPOINTS has no such inheritance, so its nested uses follow it.
+            entities = source.modelspace() if name == "0" else source.entitydb.values()
+            for entity in entities:
+                attrs = entity.dxf
+                if entity.is_alive and attrs.is_supported("layer") and attrs.layer.upper() == name:
+                    changed.append((attrs, attrs.get("layer")))
+                    attrs.layer = scoped
+        yield
+    finally:
+        for attrs, prior in changed:
+            if prior is None:
+                attrs.discard("layer")
+            else:
+                attrs.layer = prior
+        for name in temporary_layers:
+            source.layers.remove(name)
+
+
 def load_checkpoint_resources(source, target):
     """Load one checkpoint with isolated symbols and restore its named pens."""
-    loader = Loader(source, target, conflict_policy=ConflictPolicy.XREF_PREFIX)
-    loader.load_modelspace()
-    pens = RestoreNativePens(source, target)
-    loader.add_command(pens)
-    loader.execute()
+    with _isolate_special_pen_layers(source):
+        loader = Loader(source, target, conflict_policy=ConflictPolicy.XREF_PREFIX)
+        loader.load_modelspace()
+        pens = RestoreNativePens(source, target)
+        loader.add_command(pens)
+        loader.execute()
     return pens.warnings

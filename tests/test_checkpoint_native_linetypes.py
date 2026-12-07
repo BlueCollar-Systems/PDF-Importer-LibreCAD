@@ -133,6 +133,35 @@ def test_every_exported_native_pen_and_unknown_resource_stay_distinguishable(tmp
     assert [e.dxf.linetype for e in doc.modelspace().query("ARC")] == [*names[:-1], "page_0001$0$SHOP-PEN"]
 
 
+def test_custom_layer_zero_keeps_modelspace_pen_and_nested_insert_inheritance(tmp_path):
+    source = ezdxf.new("R2010")
+    source.linetypes.add("DASHEDTINY", pattern=[3, 2, -1])
+    source.layers.get("0").dxf.linetype = "DASHEDTINY"
+    source.layers.add("ExplicitLayer", linetype="CONTINUOUS")
+    source.modelspace().add_arc((0, 0), 3, 5, 60)
+    nested = source.blocks.new("Child")
+    nested.add_arc((3, 0), 2, 2, 40)
+    source.modelspace().add_blockref("Child", (0, 2))
+    source.modelspace().add_blockref("Child", (4, 2), dxfattribs={"layer": "ExplicitLayer"})
+    file = tmp_path / "page_0001.dxf"
+    source.saveas(file)
+    target = ezdxf.new()
+    target.modelspace().add_line((1, 1), (2, 3))
+    loaded = ezdxf.readfile(file)
+    assert _load_checkpoint_modelspace(loaded, target) == []
+    assert loaded.modelspace().query("ARC").first.dxf.layer == "0"
+    saved = tmp_path / "same-target.dxf"
+    target.saveas(saved)
+    doc = ezdxf.readfile(saved)
+    assert doc.layers.get("0").dxf.linetype.upper() == "CONTINUOUS"
+    direct = doc.modelspace().query("ARC").first
+    on_zero, on_explicit = doc.modelspace().query("INSERT")
+    assert doc.layers.get(direct.dxf.layer).dxf.linetype == "DASHEDTINY"
+    assert direct.dxf.layer == on_zero.dxf.layer
+    assert doc.blocks.get(on_zero.dxf.name).query("ARC").first.dxf.layer == "0"
+    assert doc.layers.get(on_explicit.dxf.layer).dxf.linetype.upper() == "CONTINUOUS"
+
+
 @pytest.mark.parametrize("target_version", ["R12", "R2010"])
 @pytest.mark.parametrize("different_base", [False, True])
 def test_disk_r12_own_handle_is_not_part_of_the_dash_pattern(tmp_path, target_version, different_base):
