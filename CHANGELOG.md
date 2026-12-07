@@ -2,6 +2,15 @@
 
 All notable release changes are recorded here.
 
+## 1.0.121 - 2026-12-06
+
+- Preserve the source dash lengths, spacing and phase on single diagonal PDF
+  strokes written with an implicit SVG line command. The import report lists
+  exact strokes and remaining linetype approximations by sheet.
+- Speed up opening block-heavy conversions from the LibreCAD importer menu.
+  The menu restores the previous Block List filter and keeps the previous
+  drawing's block selection.
+
 ## 1.0.120 - 2026-12-06
 
 - Keep adjacent rotated dimensions separate when rebuilding stacked fractions.

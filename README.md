@@ -2,7 +2,7 @@
 
 **BlueCollar-Systems -- BUILT. NOT BOUGHT.**
 
-![Importer version](https://img.shields.io/badge/Version-1.0.120-blue.svg)
+![Importer version](https://img.shields.io/badge/Version-1.0.121-blue.svg)
 
 Converts PDF vector drawings to DXF format for use with LibreCAD, AutoCAD,
 DraftSight, QCAD, and any DXF-compatible CAD software.
