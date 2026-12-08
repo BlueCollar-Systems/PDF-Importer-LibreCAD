@@ -1183,3 +1183,275 @@ def test_acceptance_preserves_prior_manifest_when_candidate_verification_fails(
 
     assert manifest_path.read_bytes() == prior_manifest
     assert not list((root / "dist").glob(f".{manifest_path.name}.*.candidate"))
+
+
+def _fake_hosted_run_runner(
+    source_zip: Path,
+    portable_zip: Path,
+    provenance_path: Path,
+    *,
+    head: str,
+    run_attempt: int = 2,
+    workflow_path: str = ".github/workflows/auto-release.yml",
+    artifact_expired: bool = False,
+    downloaded_sidecar_bytes: bytes | None = None,
+):
+    def fake_run(command, **kwargs):
+        if command[:2] == ["gh", "api"] and command[2].endswith("/123456"):
+            payload = {
+                "id": 123456,
+                "run_attempt": run_attempt,
+                "head_sha": head,
+                "path": workflow_path,
+                "event": "push",
+                "head_branch": "main",
+                "status": "completed",
+                "conclusion": "failure",
+                "repository": {
+                    "full_name": "BlueCollar-Systems/PDF-Importer-LibreCAD"
+                },
+                "head_repository": {
+                    "full_name": "BlueCollar-Systems/PDF-Importer-LibreCAD"
+                },
+            }
+            return subprocess.CompletedProcess(
+                command, 0, stdout=json.dumps(payload), stderr=""
+            )
+        if command[:2] == ["gh", "api"]:
+            payload = {
+                "artifacts": [
+                    {
+                        "id": 987,
+                        "name": "failed-release-candidate-123456-2",
+                        "expired": artifact_expired,
+                        "workflow_run": {"id": 123456, "head_sha": head},
+                    }
+                ]
+            }
+            return subprocess.CompletedProcess(
+                command, 0, stdout=json.dumps(payload), stderr=""
+            )
+        destination = Path(command[command.index("--dir") + 1])
+        (destination / "dist").mkdir(parents=True)
+        for candidate in (source_zip, portable_zip):
+            (destination / "dist" / candidate.name).write_bytes(
+                candidate.read_bytes()
+            )
+        sidecar = (
+            downloaded_sidecar_bytes
+            if downloaded_sidecar_bytes is not None
+            else provenance_path.read_bytes()
+        )
+        (destination / "dist" / provenance_path.name).write_bytes(sidecar)
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    return fake_run
+
+
+def test_hosted_run_verification_rejects_expired_candidate_artifact(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    root, head = _release_checkout(tmp_path)
+    source, portable, _payloads = _write_structured_candidate_zips(root)
+    provenance = release_artifacts.build_candidate_provenance(
+        root=root,
+        metadata=_metadata(head),
+    )
+    provenance_path = root / "dist" / "release-candidate-provenance.json"
+    _write_candidate_provenance(provenance_path, provenance)
+    monkeypatch.setattr(
+        release_artifacts.subprocess,
+        "run",
+        _fake_hosted_run_runner(
+            source,
+            portable,
+            provenance_path,
+            head=head,
+            artifact_expired=True,
+        ),
+    )
+
+    with pytest.raises(
+        release_artifacts.ArtifactVerificationError,
+        match="non-expired retained candidate artifact",
+    ):
+        release_artifacts._verify_hosted_candidate_run(
+            provenance=provenance,
+            artifact_paths={"source_zip": source, "portable_zip": portable},
+            provenance_path=provenance_path,
+        )
+
+
+def test_hosted_run_verification_rejects_wrong_run_attempt(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    root, head = _release_checkout(tmp_path)
+    source, portable, _payloads = _write_structured_candidate_zips(root)
+    provenance = release_artifacts.build_candidate_provenance(
+        root=root,
+        metadata=_metadata(head),
+    )
+    provenance_path = root / "dist" / "release-candidate-provenance.json"
+    _write_candidate_provenance(provenance_path, provenance)
+    monkeypatch.setattr(
+        release_artifacts.subprocess,
+        "run",
+        _fake_hosted_run_runner(
+            source,
+            portable,
+            provenance_path,
+            head=head,
+            run_attempt=3,
+        ),
+    )
+
+    with pytest.raises(
+        release_artifacts.ArtifactVerificationError,
+        match="run_attempt mismatch",
+    ):
+        release_artifacts._verify_hosted_candidate_run(
+            provenance=provenance,
+            artifact_paths={"source_zip": source, "portable_zip": portable},
+            provenance_path=provenance_path,
+        )
+
+
+def test_hosted_run_verification_rejects_build_candidate_workflow_path(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    root, head = _release_checkout(tmp_path)
+    source, portable, _payloads = _write_structured_candidate_zips(root)
+    provenance = release_artifacts.build_candidate_provenance(
+        root=root,
+        metadata=_metadata(head),
+    )
+    provenance_path = root / "dist" / "release-candidate-provenance.json"
+    _write_candidate_provenance(provenance_path, provenance)
+    monkeypatch.setattr(
+        release_artifacts.subprocess,
+        "run",
+        _fake_hosted_run_runner(
+            source,
+            portable,
+            provenance_path,
+            head=head,
+            workflow_path=".github/workflows/build-candidate.yml",
+        ),
+    )
+
+    with pytest.raises(
+        release_artifacts.ArtifactVerificationError,
+        match="path mismatch.*auto-release",
+    ):
+        release_artifacts._verify_hosted_candidate_run(
+            provenance=provenance,
+            artifact_paths={"source_zip": source, "portable_zip": portable},
+            provenance_path=provenance_path,
+        )
+
+
+def test_hosted_run_verification_rejects_modified_retained_sidecar_bytes(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    root, head = _release_checkout(tmp_path)
+    source, portable, _payloads = _write_structured_candidate_zips(root)
+    provenance = release_artifacts.build_candidate_provenance(
+        root=root,
+        metadata=_metadata(head),
+    )
+    provenance_path = root / "dist" / "release-candidate-provenance.json"
+    _write_candidate_provenance(provenance_path, provenance)
+    monkeypatch.setattr(
+        release_artifacts.subprocess,
+        "run",
+        _fake_hosted_run_runner(
+            source,
+            portable,
+            provenance_path,
+            head=head,
+            downloaded_sidecar_bytes=provenance_path.read_bytes() + b" ",
+        ),
+    )
+
+    with pytest.raises(
+        release_artifacts.ArtifactVerificationError,
+        match="retained candidate provenance bytes differ",
+    ):
+        release_artifacts._verify_hosted_candidate_run(
+            provenance=provenance,
+            artifact_paths={"source_zip": source, "portable_zip": portable},
+            provenance_path=provenance_path,
+        )
+
+
+def test_github_attestation_rejects_foreign_source_digest_and_incomplete_subjects(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    artifact = tmp_path / "candidate.zip"
+    artifact.write_bytes(b"attested candidate")
+    source = {
+        "event_name": "push",
+        "head_sha": "a" * 40,
+        "repository": "BlueCollar-Systems/PDF-Importer-LibreCAD",
+        "run_attempt": 2,
+        "run_id": 123456,
+        "workflow": "auto-release",
+        "workflow_ref": (
+            "BlueCollar-Systems/PDF-Importer-LibreCAD/"
+            ".github/workflows/auto-release.yml@refs/heads/main"
+        ),
+        "workflow_sha": "b" * 40,
+    }
+    expected_subjects = {
+        "candidate.zip": hashlib.sha256(artifact.read_bytes()).hexdigest(),
+        "source.zip": "c" * 64,
+        "release-candidate-provenance.json": "d" * 64,
+    }
+
+    foreign_source_result = _attestation_result(
+        dict(source, head_sha="f" * 40),
+        expected_subjects,
+    )
+    monkeypatch.setattr(
+        release_artifacts.subprocess,
+        "run",
+        lambda command, **kwargs: subprocess.CompletedProcess(
+            command, 0, stdout=json.dumps([foreign_source_result]), stderr=""
+        ),
+    )
+    with pytest.raises(
+        release_artifacts.ArtifactVerificationError,
+        match="no GitHub attestation.*complete candidate subject set",
+    ):
+        release_artifacts._verify_github_attestation(
+            artifact,
+            source=source,
+            expected_subjects=expected_subjects,
+        )
+
+    two_of_three_subjects = {
+        "candidate.zip": expected_subjects["candidate.zip"],
+        "source.zip": expected_subjects["source.zip"],
+    }
+    incomplete_result = _attestation_result(source, two_of_three_subjects)
+    monkeypatch.setattr(
+        release_artifacts.subprocess,
+        "run",
+        lambda command, **kwargs: subprocess.CompletedProcess(
+            command, 0, stdout=json.dumps([incomplete_result]), stderr=""
+        ),
+    )
+    with pytest.raises(
+        release_artifacts.ArtifactVerificationError,
+        match="no GitHub attestation.*complete candidate subject set",
+    ):
+        release_artifacts._verify_github_attestation(
+            artifact,
+            source=source,
+            expected_subjects=expected_subjects,
+        )

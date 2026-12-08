@@ -126,7 +126,14 @@ def test_release_build_is_hash_locked_and_ci_hash_verifies_before_publish() -> N
     )
     assert verify < candidate_upload < publish
     assert "if: failure() && steps.verify.outcome == 'failure'" in workflow
-    assert "retention-days: 1" in workflow
+    failed_upload = workflow.split(
+        "- name: Retain failed release candidate for acceptance", 1
+    )[1].split("- name:", 1)[0]
+    verified_upload = workflow.split(
+        "- name: Transfer verified release archives to publisher", 1
+    )[1].split("\n  publish:\n", 1)[0]
+    assert "retention-days: 14" in failed_upload
+    assert "retention-days: 1" in verified_upload
     assert "artifact-metadata: write" in workflow
     assert (
         "actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d" in workflow
