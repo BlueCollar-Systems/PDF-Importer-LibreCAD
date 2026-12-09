@@ -769,6 +769,7 @@ def write_import_report(
             extraction_summary.get("image_delivery"), r12_pictures_omitted
         ),
         "final_rect_paint_delivery": list(getattr(run.config, "_final_rect_paint_deliveries", ()) or ()),
+        "source_unpainted_text": list(getattr(run.config, "_source_unpainted_text", ()) or ()),
         "clip_fill_delivery": clip_fill_delivery,
         "source_dash_delivery": _source_dash_report(extraction_summary["source_dash_delivery"], dash_export),
         "source_stroke_ink_delivery": list(getattr(run.config, "_source_capsule_deliveries", ()) or ()),

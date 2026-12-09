@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import pymupdf
+import pytest
 
 from pdfcadcore.primitive_extractor import extract_page
 
@@ -85,3 +86,26 @@ def test_horizontal_stroke_is_cut_to_the_rectangular_clip():
 def pytest_approx(value):
     import pytest
     return pytest.approx(value, abs=0.05)
+
+
+@pytest.mark.parametrize("close", [b"h", b"20 20 l"])
+def test_librecad_hatch_respects_rectangle_drawn_with_edges(close):
+    from librecad_pdf_importer.core.document import get_clip_aware_drawings
+
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=100, height=100)
+        page.clean_contents()
+        doc.update_stream(page.get_contents()[0], b"q 20 20 m 20 80 l 80 80 l 80 20 l "
+                          + close + b" W n 1 0 0 RG 1 w 0 50 m 100 50 l S Q")
+        rows = get_clip_aware_drawings(page)
+        [stroke] = [row for row in rows if row.get("type") == "s"]
+        assert tuple(stroke["items"][0][1]) == (20, 50)
+        assert tuple(stroke["items"][0][2]) == (80, 50)
+
+
+def test_diamond_clip_is_not_treated_as_a_rectangle():
+    from librecad_pdf_importer.core.document import _equivalent_clip_rectangle
+
+    points = [(20, 50), (50, 80), (80, 50), (50, 20)]
+    edges = [("l", a, b) for a, b in zip(points, points[1:] + points[:1], strict=True)]
+    assert _equivalent_clip_rectangle(edges) is None
