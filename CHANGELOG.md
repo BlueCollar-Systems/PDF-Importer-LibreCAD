@@ -7,6 +7,8 @@ All notable release changes are recorded here.
 - Keep invisible OCR lettering off the drawing. Confirmed search-only text is
   recorded in the import report and remains available on the frozen search
   layer when searchable text is enabled.
+- Trim hatch strokes to rectangular clipping paths written with four edges or
+  a quadrilateral, including in PDFs resaved by OCR software.
 
 ## 1.0.122 - 2026-12-07
 
