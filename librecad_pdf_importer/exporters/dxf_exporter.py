@@ -5036,6 +5036,7 @@ def _export_to_dxf_impl(
     )
     # (delivery record, placed item, known cap-height ratio, page number, paint key)
     pending_search_text: List[Tuple[Any, ...]] = []
+    unpainted_records: List[Dict[str, Any]] = []
     serialized_image_expectations: List[_SerializedImageExpectation] = []
     background_image_handles: List[str] = []
     foreground_image_handles: List[str] = []
@@ -5045,6 +5046,7 @@ def _export_to_dxf_impl(
         opts.provenance_opts._text_mode_fallbacks = []  # noqa: B010
         opts.provenance_opts._delivered_text_entity_counts = {}  # noqa: B010
         opts.provenance_opts._text_representation_deliveries = []  # noqa: B010
+        opts.provenance_opts._source_unpainted_text = unpainted_records
         opts.provenance_opts._searchable_text_companions = {}  # noqa: B010
         opts.provenance_opts._source_provenance_objects = []  # noqa: B010
         opts.provenance_opts._delivered_image_count = 0  # noqa: B010
@@ -5578,6 +5580,16 @@ def _export_to_dxf_impl(
                     asset_transaction,
                 )
             )
+            for hidden, sequences in getattr(page, "unpainted_text", ()):
+                record = {
+                    "source_id": _source_id(hidden), "page": hidden.page_number,
+                    "text": hidden.text, "bbox_pdf": list(hidden.source_bbox_pdf),
+                    "ignore_text_seqnos": sequences,
+                }
+                unpainted_records.append(record)
+                if search_text_enabled:
+                    placed = _translate_positioned_text_for_page(hidden, dy) if dy else hidden
+                    pending_search_text.append((record, placed, None, hidden.page_number, (page_position, 0)))
             for text_index, text in enumerate(page.page_data.text_items, start=1):
                 check_cancel(cancel_requested, "active page text build")
                 if text_index == 1 or text_index % 16 == 0:
@@ -6325,7 +6337,7 @@ def _export_to_dxf_impl(
                 # Structural: no single item can take the blame, so the sheet stops.
                 raise ImportStopped(str(exc)) from exc
             raise _SerializedTextItemMismatch(str(exc), mismatch_rungs) from exc
-        _verify_serialized_search_text(candidate, text_deliveries, librecad_executable=opts.librecad_executable)
+        _verify_serialized_search_text(candidate, text_deliveries + unpainted_records, librecad_executable=opts.librecad_executable)
         _verify_serialized_image_assets(candidate, serialized_image_expectations)
         _verify_serialized_source_dash_blocks(candidate, source_dash_expectations)
         from .final_rect_paint import verify_metadata_and_strokes

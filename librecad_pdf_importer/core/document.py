@@ -126,6 +126,7 @@ class ExtractedPage:
     # Text spans a font delivered as raw glyph codes: what the shared core
     # proved and by which route, and what stayed exactly as the PDF gave it.
     glyph_code_issues: list = field(default_factory=list)
+    unpainted_text: list = field(default_factory=list)
 
 
 def host_clip_fill_issue(page_number: int, row: Optional[dict], error: BaseException,
@@ -711,6 +712,8 @@ def _extract_document_impl(
             page_data, unreadable_clip_fills = _extract_page_keeping_the_rest(
                 page, page_number, opts, drawings
             )
+            from .unpainted_text import separate_unpainted_text
+            page_data.text_items, unpainted_text = separate_unpainted_text(page, page_data.text_items)
             page_clip_fill_issues += unreadable_clip_fills
             check_cancel(opts.cancel_requested, f"after vectors on page {page_number}")
 
@@ -1017,6 +1020,7 @@ def _extract_document_impl(
                     dict(issue, page=page_number) for issue in page_clip_fill_issues
                 ],
                 glyph_code_issues=core_glyph_code_issues(page),
+                unpainted_text=unpainted_text if opts.import_text else [],
             ))
             report_progress(
                 opts.progress_callback,

@@ -954,3 +954,24 @@ def test_lost_companion_reaches_the_gui_log_and_the_resumable_summary(tmp_path) 
         "enabled": True, "written": 2, "not_representable": 0, "failed": 1,
         "mismatch": 0, "layers": [_LAYER],
     }
+
+
+@pytest.mark.parametrize("searchable", [True, False])
+def test_invisible_ocr_is_only_stored_as_search_metadata(tmp_path, searchable):
+    source = tmp_path / "synthetic.pdf"
+    with fitz.open() as pdf:
+        page = pdf.new_page()
+        page.insert_text((40, 40), "VISIBLE")
+        page.insert_text((40, 65), "SEARCH ONLY", render_mode=3)
+        page.draw_line((20, 80), (160, 80))
+        pdf.save(source)
+    out = _export(tmp_path, source, searchable_text=searchable)
+    assert set(out.items) == {"VISIBLE"}
+    records = out.report["extra"]["source_unpainted_text"]
+    assert [row["text"] for row in records] == ["SEARCH ONLY"]
+    assert records[0]["ignore_text_seqnos"]
+    copies = [e for e in out.drawing.modelspace().query("TEXT") if e.dxf.text == "SEARCH ONLY"]
+    assert len(copies) == int(searchable)
+    if searchable:
+        assert out.drawing.layers.get(copies[0].dxf.layer).is_frozen()
+        assert records[0]["search_text"]["status"] == "written"
