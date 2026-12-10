@@ -14,7 +14,7 @@ import os
 import sys
 import time
 
-__version__ = "1.0.122"
+__version__ = "1.0.123"
 
 # ---------------------------------------------------------------------------
 # Ensure project root is on sys.path so ``import pdfcadcore`` resolves

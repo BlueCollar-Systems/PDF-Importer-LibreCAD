@@ -7028,11 +7028,18 @@ def _build_delivery(
 
     from pdfcadcore.embedded_fonts import source_control_zero_ink_proof
     control_proof = source_control_zero_ink_proof(text_item)
-    if control_proof is not None and ladder != ["raster"]:
+    ignored = getattr(text_item, "_ignore_text_seqnos", ())
+    if (control_proof is not None or ignored) and ladder != ["raster"]:
         reason = (
             "original unencoded control has no visible exact-font glyph; "
             "native text cannot preserve its control code and outlines have no drawable ink"
         )
+        proof = {"original_control_zero_ink": control_proof}
+        strategy = "original_control_zero_ink_structure"
+        if ignored:
+            reason = "PDF render mode 3 paints no glyphs for this source span"
+            proof = {"ignore_text_seqnos": list(ignored)}
+            strategy = "source_ignored_text_structure"
         return TextDeliveryResult(
             source_id=source_id, requested_representation=requested,
             final_representation=None, verified=False,
@@ -7040,10 +7047,10 @@ def _build_delivery(
             attempts=[TextDeliveryAttempt(
                 source_id=source_id, requested_representation=requested,
                 attempted_representation=representation,
-                strategy="original_control_zero_ink_structure",
+                strategy=strategy,
                 outcome="impossible", reason=reason, cleanup_verified=True,
                 evidence={
-                    "original_control_zero_ink": control_proof,
+                    **proof,
                     "item_specific_creation_attempted": False,
                     "source_specific_impossibility_proven": True,
                     "fallback_authorized_for_this_item": True,

@@ -19,7 +19,6 @@ except ImportError:
 from pdfcadcore.document_profiler import profile as profile_page
 from pdfcadcore.drawing_clips import (
     clip_fill_issues,
-    get_clip_aware_drawings,
     summarize_clip_fill_issues,
 )
 from pdfcadcore.fitz_loader import DAMAGED_PDF_WARNING, safe_open, was_repaired
@@ -126,6 +125,7 @@ class ExtractedPage:
     # Text spans a font delivered as raw glyph codes: what the shared core
     # proved and by which route, and what stayed exactly as the PDF gave it.
     glyph_code_issues: list = field(default_factory=list)
+    unpainted_text: list = field(default_factory=list)
 
 
 def host_clip_fill_issue(page_number: int, row: Optional[dict], error: BaseException,
@@ -566,6 +566,52 @@ def _give_clip_fill_segments_points(rows) -> None:
             ]
 
 
+def _equivalent_clip_rectangle(items):
+    """Recognize a single closed, axis-aligned boundary, never its bounding box alone."""
+    if len(items) == 1 and items[0][0] == "qu" and isinstance(items[0][1], fitz.Quad):
+        quad = items[0][1]
+        points = (quad.ul, quad.ur, quad.lr, quad.ll)
+    elif len(items) == 4 and all(item[0] == "l" and len(item) == 3 for item in items):
+        if any(item[2] != items[(i + 1) % 4][1] for i, item in enumerate(items)):
+            return None
+        points = tuple(fitz.Point(item[1]) for item in items)
+    else:
+        return None
+    xs = {p.x for p in points}
+    ys = {p.y for p in points}
+    if (len(xs) != 2 or len(ys) != 2 or len({tuple(p) for p in points}) != 4
+            or not all(math.isfinite(v) for v in (*xs, *ys))):
+        return None
+    if any(a.x != b.x and a.y != b.y for a, b in zip(points, points[1:] + points[:1], strict=True)):
+        return None
+    return fitz.Rect(min(xs), min(ys), max(xs), max(ys))
+
+
+class _RectangularClipPage:
+    """Expose equivalent rectangular clip operators to the shared clip resolver."""
+
+    def __init__(self, page):
+        self._page = page
+
+    def __getattr__(self, name):
+        return getattr(self._page, name)
+
+    def get_drawings(self, *args, **kwargs):
+        rows = self._page.get_drawings(*args, **kwargs)
+        for index, row in enumerate(rows):
+            if row.get("type") == "clip":
+                rectangle = _equivalent_clip_rectangle(row.get("items", ()))
+                if rectangle is not None:
+                    rows[index] = dict(row, items=[("re", rectangle, 1)])
+        return rows
+
+
+def get_clip_aware_drawings(page):
+    from pdfcadcore.drawing_clips import get_clip_aware_drawings as resolve
+
+    return resolve(_RectangularClipPage(page))
+
+
 def _extract_page_keeping_the_rest(page, page_number: int, opts: ExtractionOptions, drawings):
     """extract_page that loses clipped fills, never the page, to a fill it cannot read.
 
@@ -711,6 +757,9 @@ def _extract_document_impl(
             page_data, unreadable_clip_fills = _extract_page_keeping_the_rest(
                 page, page_number, opts, drawings
             )
+            from .unpainted_text import separate_unpainted_text
+            source_text_items = page_data.text_items
+            page_data.text_items, unpainted_text = separate_unpainted_text(page, source_text_items)
             page_clip_fill_issues += unreadable_clip_fills
             check_cancel(opts.cancel_requested, f"after vectors on page {page_number}")
 
@@ -998,6 +1047,15 @@ def _extract_document_impl(
                 paint["proof"] = {**paint["proof"], "display_to_model": list(display_to_model),
                                   "source_to_display_rotation": list(rotation),
                                   "source_model_bounds_verified": True}
+            # Keep search-only spans in the public source inventory and in
+            # per-item export accounting, without treating them as page ink.
+            if opts.import_text and unpainted_text:
+                kept = {item.id for item in page_data.text_items}
+                if opts.max_text_items_per_page is not None:
+                    room = max(0, opts.max_text_items_per_page - len(kept))
+                    unpainted_text = unpainted_text[:room]
+                kept.update(item.id for item, _ in unpainted_text)
+                page_data.text_items = [item for item in source_text_items if item.id in kept]
             extracted.append(ExtractedPage(
                 page_data=page_data,
                 profile=profile,
@@ -1017,6 +1075,7 @@ def _extract_document_impl(
                     dict(issue, page=page_number) for issue in page_clip_fill_issues
                 ],
                 glyph_code_issues=core_glyph_code_issues(page),
+                unpainted_text=unpainted_text if opts.import_text else [],
             ))
             report_progress(
                 opts.progress_callback,

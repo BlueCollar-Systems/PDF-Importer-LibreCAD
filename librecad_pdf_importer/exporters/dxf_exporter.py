@@ -4298,10 +4298,11 @@ def _attempt_terminal_text_raster(
         if not delivery.source_id:
             raise ValueError("terminal raster has no stable source identity")
         control_proof = _original_control_omission_proof(source_text, page_number, source_pdf_sha256)
-        if control_proof is not None:
-            # The exact original glyph program paints nothing. A page crop
-            # would capture unrelated neighbouring ink; retain the source
-            # semantic/advance proof and explicitly certify no IMAGE was made.
+        ignored = getattr(placed_text, "_ignore_text_seqnos", ())
+
+        def omit_unpainted(proof):
+            # Cropping the page cannot isolate a nonpainting item from any
+            # visible drawing behind it. Keep its evidence without an IMAGE.
             attempt.strategy = "verified_source_zero_ink_omission"
             attempt.type_verified = attempt.visual_verified = True
             attempt.delivery_verified = attempt.cleanup_verified = True
@@ -4310,7 +4311,7 @@ def _attempt_terminal_text_raster(
                 "source_id": delivery.source_id,
                 "source_pdf_sha256": source_pdf_sha256,
                 "source_page_number": int(page_number),
-                "original_control_zero_ink": control_proof,
+                **proof,
                 "zero_ink_verified": True, "zero_ink_omitted": True,
                 "visible_ink_expected": False, "visible_ink_verified": False,
                 "host_safe_opaque_image_required": False,
@@ -4320,6 +4321,11 @@ def _attempt_terminal_text_raster(
                 requested_representation=delivery.requested_representation,
                 final_representation="raster", verified=True, attempts=attempts,
             ), None
+
+        if control_proof is not None:
+            return omit_unpainted({"original_control_zero_ink": control_proof})
+        if ignored and any(prior.strategy == "source_ignored_text_structure" for prior in delivery.attempts):
+            return omit_unpainted({"ignore_text_seqnos": list(ignored)})
         whitespace_only = not str(getattr(source_text, "text", "") or "").strip()
         requested_raster = _normalized_text_mode(delivery.requested_representation) == "raster"
         if whitespace_only and not requested_raster:
@@ -4455,6 +4461,8 @@ def _attempt_terminal_text_raster(
         if not png.startswith(b"\x89PNG\r\n\x1a\n"):
             raise ValueError("terminal raster output is not a PNG")
         contains_ink = _pixmap_contains_ink(pixmap)
+        if ignored and contains_ink:
+            return omit_unpainted({"ignore_text_seqnos": list(ignored)})
         if whitespace_only and contains_ink:
             raise ValueError("requested whitespace raster contains unrelated visible ink")
         verified_source_zero_ink = bool(
@@ -5036,6 +5044,7 @@ def _export_to_dxf_impl(
     )
     # (delivery record, placed item, known cap-height ratio, page number, paint key)
     pending_search_text: List[Tuple[Any, ...]] = []
+    unpainted_records: List[Dict[str, Any]] = []
     serialized_image_expectations: List[_SerializedImageExpectation] = []
     background_image_handles: List[str] = []
     foreground_image_handles: List[str] = []
@@ -5045,6 +5054,7 @@ def _export_to_dxf_impl(
         opts.provenance_opts._text_mode_fallbacks = []  # noqa: B010
         opts.provenance_opts._delivered_text_entity_counts = {}  # noqa: B010
         opts.provenance_opts._text_representation_deliveries = []  # noqa: B010
+        opts.provenance_opts._source_unpainted_text = unpainted_records
         opts.provenance_opts._searchable_text_companions = {}  # noqa: B010
         opts.provenance_opts._source_provenance_objects = []  # noqa: B010
         opts.provenance_opts._delivered_image_count = 0  # noqa: B010
@@ -5578,6 +5588,10 @@ def _export_to_dxf_impl(
                     asset_transaction,
                 )
             )
+            ignored_spans = {
+                (_source_id(item), item.text, tuple(item.source_bbox_pdf)): sequences
+                for item, sequences in getattr(page, "unpainted_text", ())
+            }
             for text_index, text in enumerate(page.page_data.text_items, start=1):
                 check_cancel(cancel_requested, "active page text build")
                 if text_index == 1 or text_index % 16 == 0:
@@ -5596,6 +5610,15 @@ def _export_to_dxf_impl(
                     # Export-only copy: never mutate source colors/character data.
                     ti = copy.copy(ti)
                     ti._source_fill_backed_ink_receipt = fixed_paint
+                ignored = ignored_spans.get((_source_id(text), text.text, tuple(text.source_bbox_pdf or ())))
+                if ignored:
+                    ti = copy.copy(ti)
+                    ti._ignore_text_seqnos = tuple(ignored)
+                    unpainted_records.append({
+                        "source_id": _source_id(text), "page": text.page_number,
+                        "text": text.text, "bbox_pdf": list(text.source_bbox_pdf),
+                        "ignore_text_seqnos": list(ignored),
+                    })
                 forced_rung = forced_text_rungs.get(_source_id(ti))
                 delivery = _build_text_item(
                     ti,
@@ -6326,6 +6349,10 @@ def _export_to_dxf_impl(
                 raise ImportStopped(str(exc)) from exc
             raise _SerializedTextItemMismatch(str(exc), mismatch_rungs) from exc
         _verify_serialized_search_text(candidate, text_deliveries, librecad_executable=opts.librecad_executable)
+        if unpainted_records and search_text_enabled:
+            searches = {row["source_id"]: row.get("search_text") for row in text_deliveries}
+            for record in unpainted_records:
+                record["search_text"] = searches[record["source_id"]]
         _verify_serialized_image_assets(candidate, serialized_image_expectations)
         _verify_serialized_source_dash_blocks(candidate, source_dash_expectations)
         from .final_rect_paint import verify_metadata_and_strokes
