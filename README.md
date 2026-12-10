@@ -151,22 +151,34 @@ launchers (which embed the checkout path and are not shipped), then verifies the
 accepted artifact bytes before publication. Release-gate pytest dependencies and
 all token-bearing GitHub Actions are pinned as part of the same provenance chain.
 
-Maintainers regenerate acceptance metadata only after both release archives are
-built and smoked:
+Maintainers accept only the exact hosted release candidate produced and
+attested by `auto-release.yml` (`publish_release=false`). Do not rebuild local
+ZIPs over the recovered candidate before running `--accept`:
+
+1. Dispatch `auto-release.yml` with `publish_release=false` from the clean
+   version-bumped commit. Note that `build-candidate.yml` produces native-test
+   packages only and does not provide the `auto-release.yml` attestation
+   identity required for release acceptance.
+2. Recover the retained `failed-release-candidate-<run_id>-<run_attempt>`
+   artifact (both ZIPs and `dist/release-candidate-provenance.json`) into
+   `dist/` without modifying or rebuilding those files.
+3. Smoke-test and complete independent native LibreCAD verification on those
+   exact recovered archives, then record and verify `.release/accepted-artifacts.json`:
 
 ```powershell
-python build_release.py
-python build_windows_portable.py
-python scripts/smoke_portable_zip.py "dist/LibreCAD-PDF-Importer-Windows-Portable_v*.zip" --source-zip "dist/LibreCAD-PDF-Importer_v*.zip"
+gh run download <run_id> --repo BlueCollar-Systems/PDF-Importer-LibreCAD --name failed-release-candidate-<run_id>-<run_attempt> --dir .
+python scripts/smoke_portable_zip.py "dist/LibreCAD-PDF-Importer-Windows-Portable_v*.zip" --source-zip "dist/LibreCAD-PDF-Importer_v*.zip" --require-librecad-plugin
 python scripts/verify_release_artifacts.py --accept --provenance dist/release-candidate-provenance.json
 python scripts/verify_release_artifacts.py
 ```
 
 Acceptance must run from the clean candidate commit with the exact retained
-GitHub Actions ZIPs and canonical provenance sidecar. It requires an
-authenticated GitHub CLI so the original run attempt, three-subject artifact
-attestation, and retained bytes can be verified; normal schema-1.1 publication
-verification repeats that authentication before release creation.
+GitHub Actions ZIPs and canonical provenance sidecar. Failed release candidates
+are retained for 14 days for review and acceptance without changing any
+verification requirement. Acceptance requires an authenticated GitHub CLI so
+the original run attempt, three-subject artifact attestation, and retained
+bytes can be verified; normal schema-1.1 publication verification repeats that
+authentication before release creation.
 
 ## Installation
 

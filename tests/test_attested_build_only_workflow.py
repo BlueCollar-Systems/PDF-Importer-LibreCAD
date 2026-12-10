@@ -41,3 +41,48 @@ def test_publisher_only_retry_downloads_the_original_producer_artifact():
     assert 'VERIFIED_ARTIFACT: ${{ needs.release.outputs.verified_artifact }}' in publisher
     assert '--name "$VERIFIED_ARTIFACT"' in publisher
     assert '--name "verified-release-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"' not in publisher
+
+
+def test_failed_candidate_retention_is_14_days_while_verified_transfer_stays_1_day():
+    root = Path(__file__).resolve().parents[1]
+    workflow = (root / ".github/workflows/auto-release.yml").read_text(encoding="utf-8")
+    failed_step = workflow.split(
+        "- name: Retain failed release candidate for acceptance", 1
+    )[1].split("- name:", 1)[0]
+    transfer_step = workflow.split(
+        "- name: Transfer verified release archives to publisher", 1
+    )[1].split("\n  publish:\n", 1)[0]
+
+    assert "retention-days: 14" in failed_step
+    assert "retention-days: 1\n" not in failed_step
+    assert "retention-days: 1" in transfer_step
+    assert "retention-days: 14" not in transfer_step
+
+
+def test_build_candidate_workflow_documents_attestation_boundary_and_cannot_publish():
+    root = Path(__file__).resolve().parents[1]
+    candidate_wf = (root / ".github/workflows/build-candidate.yml").read_text(encoding="utf-8")
+    assert "permissions:\n  contents: read" in candidate_wf
+    assert "attestations: write" not in candidate_wf
+    assert "gh release create" not in candidate_wf
+    assert "auto-release.yml" in candidate_wf
+    assert "attestation identity" in candidate_wf
+
+
+def test_maintainer_docs_are_recovery_first_and_do_not_rebuild_before_accept():
+    root = Path(__file__).resolve().parents[1]
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    accept_section = readme.split("## Requirements", 1)[1].split("## Installation", 1)[0]
+
+    assert "gh run download" in accept_section
+    assert "failed-release-candidate-" in accept_section
+    assert "build-candidate.yml" in accept_section
+    assert "attestation" in accept_section
+    assert "python build_release.py" not in accept_section
+    assert "python build_windows_portable.py" not in accept_section
+
+    prepare = (root / "scripts/prepare_release.py").read_text(encoding="utf-8")
+    assert "build-candidate.yml" in prepare
+    assert "attestation identity" in prepare
+    assert "publish_release=false" in prepare
+    assert "Build the exact candidate with the build-candidate" not in prepare
