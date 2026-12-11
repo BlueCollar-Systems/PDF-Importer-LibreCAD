@@ -2,33 +2,33 @@
   "artifacts": {
     "lcpdf_batch_exe": {
       "path": "dist/windows-portable/lcpdf-batch.exe",
-      "sha256": "0acab64cfbbb9b7af03b9b4098e7f208b162983c84d6eaef018816a356c8c047",
-      "size_bytes": 67261704
+      "sha256": "0e570288db090af38c1053a703afb217e2e218f90277bc59ea1853ce7390634f",
+      "size_bytes": 67268071
     },
     "lcpdf_gui_exe": {
       "path": "dist/windows-portable/lcpdf-gui.exe",
-      "sha256": "306d7a43b39a2c0007067362b930724655130cabf1d3510b45cf65f1584369bf",
-      "size_bytes": 67244390
+      "sha256": "e1b0ae6cb330bcead1d2d367e9dfbeb967503cf210de2e7b4a08ae0c8a155218",
+      "size_bytes": 67250757
     },
     "lcpdf_import_exe": {
       "path": "dist/windows-portable/lcpdf-import.exe",
-      "sha256": "d12f1ac21cbee8f8e1875a335491fce38c4fca44a9874c3fd15e9f6b3953bc84",
-      "size_bytes": 67256411
+      "sha256": "d8c6c8e68296b5431158be04e09c93da435842d828f6662aa22e22624a5db299",
+      "size_bytes": 67262778
     },
     "pdf2dxf_exe": {
       "path": "dist/windows-portable/pdf2dxf.exe",
-      "sha256": "17984147fd80bda4437f9eee74dffe3861f6d7140c54acd706f2e21c42f4ec93",
-      "size_bytes": 67247471
+      "sha256": "d4a2338151cf243c62b078283589b0f71d0b7dcc3a058bf2e6e8dc1a76af2e2f",
+      "size_bytes": 67253827
     },
     "portable_zip": {
-      "path": "dist/LibreCAD-PDF-Importer-Windows-Portable_v1.0.122.zip",
-      "sha256": "45916f55a6d965bd36287f35bcc1dad322f9542f2777da35f38e0bd174a946b8",
-      "size_bytes": 266726936
+      "path": "dist/LibreCAD-PDF-Importer-Windows-Portable_v1.0.123.zip",
+      "sha256": "b9a4be43805e97bd3113bdb0da57ec8786ab87a1471449b7b78174991dc83871",
+      "size_bytes": 266750976
     },
     "source_zip": {
-      "path": "dist/LibreCAD-PDF-Importer_v1.0.122.zip",
-      "sha256": "8fc3944db538e713cfd01e66452279347bbcc0757e63317473ebabaa63d0b213",
-      "size_bytes": 628800
+      "path": "dist/LibreCAD-PDF-Importer_v1.0.123.zip",
+      "sha256": "205b13e5eb843137c86d24e5d3d998d8ea3adc70c76d688df75d821abb9cf1e3",
+      "size_bytes": 631306
     }
   },
   "build_contract": {
@@ -48,14 +48,14 @@
   "provenance": {
     "artifacts": {
       "portable_zip": {
-        "path": "dist/LibreCAD-PDF-Importer-Windows-Portable_v1.0.122.zip",
-        "sha256": "45916f55a6d965bd36287f35bcc1dad322f9542f2777da35f38e0bd174a946b8",
-        "size_bytes": 266726936
+        "path": "dist/LibreCAD-PDF-Importer-Windows-Portable_v1.0.123.zip",
+        "sha256": "b9a4be43805e97bd3113bdb0da57ec8786ab87a1471449b7b78174991dc83871",
+        "size_bytes": 266750976
       },
       "source_zip": {
-        "path": "dist/LibreCAD-PDF-Importer_v1.0.122.zip",
-        "sha256": "8fc3944db538e713cfd01e66452279347bbcc0757e63317473ebabaa63d0b213",
-        "size_bytes": 628800
+        "path": "dist/LibreCAD-PDF-Importer_v1.0.123.zip",
+        "sha256": "205b13e5eb843137c86d24e5d3d998d8ea3adc70c76d688df75d821abb9cf1e3",
+        "size_bytes": 631306
       }
     },
     "build_contract": {
@@ -73,29 +73,29 @@
       "source_date_epoch": "315532800"
     },
     "release_payload": {
-      "file_count": 135,
-      "sha256": "e401f7a5347691cb0441f3eb2adc8fb50fed4055d0f2455d7ea192fc993c5930"
+      "file_count": 136,
+      "sha256": "d1467544f1552124dc630c326d0bdde80ba531e77339faacdad44c898980cde9"
     },
     "runner": {
       "architecture": "X64",
       "image_os": "win25-vs2026",
-      "image_version": "20261129.326.1",
+      "image_version": "20261207.335.1",
       "label": "windows-2025",
       "os": "Windows"
     },
     "schema": "bcs.release_candidate_provenance/1.0",
     "source": {
       "event_name": "workflow_dispatch",
-      "head_sha": "9bcd8341050f5b4e01adb0b7e19303c00a1e5d58",
+      "head_sha": "1e96a22b45447fa566f10176174e23ddaaa99cf6",
       "repository": "BlueCollar-Systems/PDF-Importer-LibreCAD",
       "run_attempt": 1,
-      "run_id": 47773586420,
+      "run_id": 48679654899,
       "workflow": "auto-release",
       "workflow_ref": "BlueCollar-Systems/PDF-Importer-LibreCAD/.github/workflows/auto-release.yml@refs/heads/main",
-      "workflow_sha": "9bcd8341050f5b4e01adb0b7e19303c00a1e5d58"
+      "workflow_sha": "1e96a22b45447fa566f10176174e23ddaaa99cf6"
     },
-    "version": "1.0.122"
+    "version": "1.0.123"
   },
   "schema": "bcs.release_artifacts/1.1",
-  "version": "1.0.122"
+  "version": "1.0.123"
 }
