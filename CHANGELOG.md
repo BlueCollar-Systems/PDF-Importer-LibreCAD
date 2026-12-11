@@ -2,6 +2,12 @@
 
 All notable release changes are recorded here.
 
+## 1.0.124 - 2026-12-11
+
+- Import supported repeating PDF hatches and stipple as editable DXF paint
+  inside the source clip. Report unsupported pattern cells individually.
+- Preserve light inset bands and their dark divider over solid wall fills.
+
 ## 1.0.123 - 2026-12-09
 
 - Keep invisible OCR lettering off the drawing. Confirmed search-only text is

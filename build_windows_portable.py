@@ -46,7 +46,7 @@ LIBRECAD_PLUGIN_FILES = (
     ("plugin/package/README.txt", "README.txt"),
     ("plugin/package/LICENSE.GPL-2.0.txt", "LICENSE.GPL-2.0.txt"),
 )
-COPY_METADATA = ["fonttools"]
+COPY_METADATA = ["fonttools", "skia-pathops"]
 
 def read_version() -> str:
     text = (ROOT / "pdf2dxf.py").read_text(encoding="utf-8")

@@ -592,12 +592,20 @@ class _RectangularClipPage:
 
     def __init__(self, page):
         self._page = page
+        self.pattern_rows = []
+        self.pattern_issues = []
 
     def __getattr__(self, name):
         return getattr(self._page, name)
 
     def get_drawings(self, *args, **kwargs):
         rows = self._page.get_drawings(*args, **kwargs)
+        if kwargs.get("extended") and any(row.get("type") == "clip" for row in rows):
+            from .tiling_patterns import pattern_paints
+            ranges, self.pattern_rows, self.pattern_issues = pattern_paints(self._page, rows)
+            if ranges:
+                cell_paints = {seq for interval in ranges for seq in interval}
+                rows = [row for row in rows if row.get("seqno") not in cell_paints]
         for index, row in enumerate(rows):
             if row.get("type") == "clip":
                 rectangle = _equivalent_clip_rectangle(row.get("items", ()))
@@ -609,7 +617,18 @@ class _RectangularClipPage:
 def get_clip_aware_drawings(page):
     from pdfcadcore.drawing_clips import get_clip_aware_drawings as resolve
 
-    return resolve(_RectangularClipPage(page))
+    adapter = _RectangularClipPage(page)
+    drawings = resolve(adapter)
+    # The bounds log describes the unplaced cell. Apply the regular page clip
+    # resolver to ordinary paint, then insert the already-clipped repetitions.
+    if adapter.pattern_rows:
+        # Count a repeated PDF paint once for Auto's fill-art heuristics.
+        representatives = {row["seqno"]: row for row in adapter.pattern_rows}
+        drawings.classifier_rows = [*drawings, *representatives.values()]
+        drawings.extend(adapter.pattern_rows)
+        drawings.sort(key=lambda row: row.get("seqno", 0))
+    drawings.clip_fill_issues.extend(adapter.pattern_issues)
+    return drawings
 
 
 def _extract_page_keeping_the_rest(page, page_number: int, opts: ExtractionOptions, drawings):
@@ -728,14 +747,15 @@ def _extract_document_impl(
             page_clip_fill_issues = clip_fill_issues(drawings)
 
             if mode == "auto":
-                if drawings_need_text_counts(drawings):
+                classifier_rows = getattr(drawings, "classifier_rows", drawings)
+                if drawings_need_text_counts(classifier_rows):
                     text_blocks = page.get_text("blocks") or []
                     text_words = page.get_text("words") or []
                 else:
                     text_blocks = []
                     text_words = []
                 auto_decision = _classify_auto_page(
-                    drawings,
+                    classifier_rows,
                     text_blocks_count=len(text_blocks),
                     text_words_count=len(text_words),
                     page_area=_rect_area(page.rect),
@@ -757,6 +777,10 @@ def _extract_document_impl(
             page_data, unreadable_clip_fills = _extract_page_keeping_the_rest(
                 page, page_number, opts, drawings
             )
+            # Arc fitting partitions its candidates from straight paths. Restore
+            # source paint order before any editable fills or strokes are emitted.
+            if all(p.source_draw_order is not None for p in page_data.primitives):
+                page_data.primitives.sort(key=lambda p: p.source_draw_order)
             from .unpainted_text import separate_unpainted_text
             source_text_items = page_data.text_items
             page_data.text_items, unpainted_text = separate_unpainted_text(page, source_text_items)
@@ -1131,7 +1155,7 @@ def _promote_arcs(page_data: PageData, arc_fit_tol_mm: float, min_arc_span_deg: 
             primitive.end_angle = 360.0
             continue
 
-        if span < min_arc_span_deg:
+        if span < min_arc_span_deg or (primitive.closed and primitive.fill_color is not None):
             continue
 
         # DXF arcs always sweep counter-clockwise from start to end. A polyline

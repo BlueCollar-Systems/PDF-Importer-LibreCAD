@@ -177,7 +177,7 @@ def test_every_runtime_distribution_path_includes_image_and_font_dependencies() 
     assert '"--copy-metadata", "fonttools"' in standalone.lower()
     assert "create_release_venv(ROOT, VENV_ROOT)" in portable
     assert 'collect_all = ["fonttools"]' in portable.lower()
-    assert 'copy_metadata = ["fonttools"]' in portable.lower()
+    assert 'copy_metadata = ["fonttools", "skia-pathops"]' in portable.lower()
     assert "load_runtime_requirements(PROJECT_ROOT)" in dependencies
     assert "def check_fonttools()" in dependencies
     assert "def check_numpy()" in dependencies

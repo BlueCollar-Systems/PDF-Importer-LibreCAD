@@ -107,9 +107,12 @@ def _frame_sheet_with_pattern_fill(path: Path, *, notes=NOTES) -> Path:
     document.update_object(
         pattern,
         "<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1"
-        " /BBox [0 0 8 8] /XStep 8 /YStep 8 /Resources << >> /Length 0 >>",
+        " /BBox [0 0 8 8] /XStep 8 /YStep 8"
+        " /Resources << /ExtGState << /Wash << /ca 0.85 >> >> >> /Length 0 >>",
     )
-    document.update_stream(pattern, b"0 0 0 rg 0 0 4 4 re f 4 4 4 4 re f")
+    # Opaque checker cells now have a native representation. Exercise the
+    # existing missed-ink ladder with a translucent cell over its backdrop.
+    document.update_stream(pattern, b"/Wash gs 0 0 0 rg 0 0 4 4 re f 4 4 4 4 re f")
     document.xref_set_key(page.xref, "Resources/Pattern", f"<< /P1 {pattern} 0 R >>")
     [contents] = page.get_contents()
     document.update_stream(

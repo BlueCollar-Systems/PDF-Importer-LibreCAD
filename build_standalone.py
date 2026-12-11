@@ -93,6 +93,7 @@ def main() -> int:
         "--collect-data", "ezdxf",          # ezdxf resources; text2path's declared Matplotlib runtime is included
         "--collect-all", "fontTools",       # exact embedded-font parsing and outline conversion
         "--copy-metadata", "fonttools",     # preserve upstream licenses and package metadata
+        "--copy-metadata", "skia-pathops",
         "--hidden-import", "fitz",          # PyMuPDF compat shim
         "--hidden-import", "pymupdf",
         "--collect-submodules", "pdfcadcore",
