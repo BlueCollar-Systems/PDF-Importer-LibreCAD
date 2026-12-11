@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tomllib
 from types import SimpleNamespace
 import zipfile
 
@@ -28,13 +29,11 @@ def test_ci_clones_optional_corpus_before_tests_and_rechecks_declared_dependenci
     )
 
     assert workflow.index("Optional corpus clone") < workflow.index("Run unit tests")
-    assert "declared-dependencies:" in workflow
-    assert '"PyMuPDF==1.28.2"' in workflow
-    assert '"ezdxf==1.4.4"' in workflow
-    assert '"fonttools==4.63.0"' in workflow
-    assert '"numpy==2.5.1"' in workflow
-    assert '"matplotlib==3.11.1"' in workflow
-    assert "pip install --no-deps -e ." in workflow
+    job = workflow.split("  declared-dependencies:", 1)[1].split("  librecad-plugin:", 1)[0]
+    assert job.index("pip install -r requirements.txt pytest") < job.index("pip install --no-deps -e .")
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    pins = (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
+    assert sorted(pin for pin in pins if pin and not pin.startswith("#")) == sorted(project["project"]["dependencies"])
     assert workflow.count("python -m pytest tests/ -v") >= 2
 
 
