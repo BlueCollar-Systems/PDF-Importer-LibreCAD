@@ -120,7 +120,7 @@ def install_runtime_deps() -> bool:
             timeout=120,
         )
         (stage_dir / "THIRD_PARTY_NOTICES.txt").write_text(
-            "Vendored runtime: PyMuPDF, ezdxf, FontTools, Matplotlib, NumPy\n",
+            "Vendored runtime: PyMuPDF, ezdxf, FontTools, Matplotlib, NumPy, skia-pathops\n",
             encoding="utf-8",
         )
 
@@ -169,6 +169,11 @@ def print_diagnostics() -> int:
     ezdxf_ok = check_ezdxf()
     fonttools_ok = check_fonttools()
     numpy_ok = check_numpy()
+    try:
+        import pathops  # noqa: F401
+        pathops_ok = True
+    except ImportError:
+        pathops_ok = False
     print("[LibreCAD PDF Importer] --- Dependency Diagnostics ---")
     print(f"Python: {sys.version}")
     print(f"Lib dir: {get_lib_dir()}")
@@ -176,7 +181,8 @@ def print_diagnostics() -> int:
     print(f"ezdxf: {'OK' if ezdxf_ok else 'MISSING'}")
     print(f"FontTools: {'OK' if fonttools_ok else 'MISSING'}")
     print(f"NumPy: {'OK' if numpy_ok else 'MISSING'}")
-    if not (pymupdf_ok and ezdxf_ok and fonttools_ok and numpy_ok):
+    print(f"skia-pathops: {'OK' if pathops_ok else 'MISSING'}")
+    if not (pymupdf_ok and ezdxf_ok and fonttools_ok and numpy_ok and pathops_ok):
         print("Install with:")
         requirements = " ".join(
             f'"{requirement}"' for requirement in load_runtime_requirements(PROJECT_ROOT)

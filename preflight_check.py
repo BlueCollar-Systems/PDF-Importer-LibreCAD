@@ -23,7 +23,7 @@ def main() -> int:
         "--install",
         action="store_true",
         help=(
-            "Install PyMuPDF, ezdxf, FontTools, Matplotlib, and NumPy into ./lib "
+            "Install the pinned importer dependencies into ./lib "
             "(no admin required)"
         ),
     )

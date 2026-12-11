@@ -11,6 +11,7 @@ license.
 | PyMuPDF (embeds MuPDF) | 1.28.2 | AGPL-3.0 (or Artifex commercial) | https://github.com/pymupdf/PyMuPDF — https://mupdf.com/ |
 | ezdxf | 1.4.4 | MIT | https://github.com/mozman/ezdxf |
 | FontTools | 4.63.0 | MIT | https://github.com/fonttools/fonttools |
+| skia-pathops | 0.9.2 | BSD-3-Clause | https://github.com/fonttools/skia-pathops |
 | Matplotlib (`ezdxf.addons.text2path` runtime) | 3.11.1 | PSF-based Matplotlib license | https://github.com/matplotlib/matplotlib |
 | Pillow (Matplotlib dependency) | 12.3.0 | HPND and bundled notices | https://github.com/python-pillow/Pillow |
 | NumPy (direct importer and ezdxf dependency) | 2.5.1 | BSD-3-Clause and bundled notices | https://github.com/numpy/numpy |

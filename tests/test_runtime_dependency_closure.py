@@ -231,6 +231,7 @@ def test_build_environment_inventory_copies_exact_notices_and_versions(tmp_path)
         ("PyMuPDF", "1.24.0", "AGPL-3.0-only"),
         ("ezdxf", "1.1.0", "MIT"),
         ("fonttools", "4.50.0", "MIT"),
+        ("skia-pathops", "0.9.2", "BSD-3-Clause"),
         ("matplotlib", "3.7.0", "PSF-based"),
         ("numpy", "1.26.4", "BSD-3-Clause"),
         ("pyparsing", "3.1.0", "MIT"),

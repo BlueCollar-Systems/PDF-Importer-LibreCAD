@@ -76,7 +76,8 @@ def test_release_build_is_hash_locked_and_ci_hash_verifies_before_publish() -> N
         for line in lock.splitlines()
         if line.strip() and not line.lstrip().startswith("#")
     ]
-    assert len(requirements) == 21
+    assert len(requirements) == 22
+    assert any(line.startswith("skia-pathops==0.9.2 --hash=sha256:") for line in requirements)
     assert all("==" in requirement and "--hash=sha256:" in requirement for requirement in requirements)
     ci_lock = (ROOT / "requirements-ci-win-py312.lock").read_text(encoding="utf-8")
     ci_requirements = [
