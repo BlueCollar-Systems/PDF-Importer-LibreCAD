@@ -2,33 +2,33 @@
   "artifacts": {
     "lcpdf_batch_exe": {
       "path": "dist/windows-portable/lcpdf-batch.exe",
-      "sha256": "0e570288db090af38c1053a703afb217e2e218f90277bc59ea1853ce7390634f",
-      "size_bytes": 67268071
+      "sha256": "ab1206ee2b422dbd99c4764d258a6d260364236818c14658db684d953b9bb0de",
+      "size_bytes": 69057964
     },
     "lcpdf_gui_exe": {
       "path": "dist/windows-portable/lcpdf-gui.exe",
-      "sha256": "e1b0ae6cb330bcead1d2d367e9dfbeb967503cf210de2e7b4a08ae0c8a155218",
-      "size_bytes": 67250757
+      "sha256": "5c3b731a5977669b9d5d224d637fe21f461f0c2e624b0bd4a21e30d6202be231",
+      "size_bytes": 69040650
     },
     "lcpdf_import_exe": {
       "path": "dist/windows-portable/lcpdf-import.exe",
-      "sha256": "d8c6c8e68296b5431158be04e09c93da435842d828f6662aa22e22624a5db299",
-      "size_bytes": 67262778
+      "sha256": "a0a67d5050cd186bd752eb388d237360aa0d7a3e59d5ac87ad06330c2fbbb12e",
+      "size_bytes": 69052671
     },
     "pdf2dxf_exe": {
       "path": "dist/windows-portable/pdf2dxf.exe",
-      "sha256": "d4a2338151cf243c62b078283589b0f71d0b7dcc3a058bf2e6e8dc1a76af2e2f",
-      "size_bytes": 67253827
+      "sha256": "b3763b44dcd7d6338a70fb2e643c2afe691b9c3fb3b922a9054328c39ac6ac30",
+      "size_bytes": 69043738
     },
     "portable_zip": {
-      "path": "dist/LibreCAD-PDF-Importer-Windows-Portable_v1.0.123.zip",
-      "sha256": "b9a4be43805e97bd3113bdb0da57ec8786ab87a1471449b7b78174991dc83871",
-      "size_bytes": 266750976
+      "path": "dist/LibreCAD-PDF-Importer-Windows-Portable_v1.0.124.zip",
+      "sha256": "23aa936b757ab397ae80c7ab2b25211b4554bb5380fe566bc5fb6ef22d8f91ea",
+      "size_bytes": 273902960
     },
     "source_zip": {
-      "path": "dist/LibreCAD-PDF-Importer_v1.0.123.zip",
-      "sha256": "205b13e5eb843137c86d24e5d3d998d8ea3adc70c76d688df75d821abb9cf1e3",
-      "size_bytes": 631306
+      "path": "dist/LibreCAD-PDF-Importer_v1.0.124.zip",
+      "sha256": "9e164ed24dbd117c0c60d908fa15d0e3edaf06afe09b00ca262631d2ff67b153",
+      "size_bytes": 635894
     }
   },
   "build_contract": {
@@ -41,21 +41,21 @@
     "python_setup_action": "actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405",
     "pythonhashseed": "0",
     "requirements_lock": "requirements-release-win-py312.lock",
-    "requirements_lock_sha256": "56f92e11f53795fc7c26b5a0ce3bcc13135c354246cb90680b74906e8f89555f",
+    "requirements_lock_sha256": "a82e9727449706424a61d8cb775a6898eb66950ced25c3f684057fa35ec268d6",
     "runner": "windows-2025",
     "source_date_epoch": "315532800"
   },
   "provenance": {
     "artifacts": {
       "portable_zip": {
-        "path": "dist/LibreCAD-PDF-Importer-Windows-Portable_v1.0.123.zip",
-        "sha256": "b9a4be43805e97bd3113bdb0da57ec8786ab87a1471449b7b78174991dc83871",
-        "size_bytes": 266750976
+        "path": "dist/LibreCAD-PDF-Importer-Windows-Portable_v1.0.124.zip",
+        "sha256": "23aa936b757ab397ae80c7ab2b25211b4554bb5380fe566bc5fb6ef22d8f91ea",
+        "size_bytes": 273902960
       },
       "source_zip": {
-        "path": "dist/LibreCAD-PDF-Importer_v1.0.123.zip",
-        "sha256": "205b13e5eb843137c86d24e5d3d998d8ea3adc70c76d688df75d821abb9cf1e3",
-        "size_bytes": 631306
+        "path": "dist/LibreCAD-PDF-Importer_v1.0.124.zip",
+        "sha256": "9e164ed24dbd117c0c60d908fa15d0e3edaf06afe09b00ca262631d2ff67b153",
+        "size_bytes": 635894
       }
     },
     "build_contract": {
@@ -68,13 +68,13 @@
       "python_setup_action": "actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405",
       "pythonhashseed": "0",
       "requirements_lock": "requirements-release-win-py312.lock",
-      "requirements_lock_sha256": "56f92e11f53795fc7c26b5a0ce3bcc13135c354246cb90680b74906e8f89555f",
+      "requirements_lock_sha256": "a82e9727449706424a61d8cb775a6898eb66950ced25c3f684057fa35ec268d6",
       "runner": "windows-2025",
       "source_date_epoch": "315532800"
     },
     "release_payload": {
-      "file_count": 136,
-      "sha256": "d1467544f1552124dc630c326d0bdde80ba531e77339faacdad44c898980cde9"
+      "file_count": 137,
+      "sha256": "9abc2d9a9825640f955f25d000c03c87388473516109a31691b2ab7f78c20ae0"
     },
     "runner": {
       "architecture": "X64",
@@ -86,16 +86,16 @@
     "schema": "bcs.release_candidate_provenance/1.0",
     "source": {
       "event_name": "workflow_dispatch",
-      "head_sha": "1e96a22b45447fa566f10176174e23ddaaa99cf6",
+      "head_sha": "19120a38c0f6e5a9073301bae23093b8d8358973",
       "repository": "BlueCollar-Systems/PDF-Importer-LibreCAD",
       "run_attempt": 1,
-      "run_id": 48679654899,
+      "run_id": 48897143966,
       "workflow": "auto-release",
       "workflow_ref": "BlueCollar-Systems/PDF-Importer-LibreCAD/.github/workflows/auto-release.yml@refs/heads/main",
-      "workflow_sha": "1e96a22b45447fa566f10176174e23ddaaa99cf6"
+      "workflow_sha": "19120a38c0f6e5a9073301bae23093b8d8358973"
     },
-    "version": "1.0.123"
+    "version": "1.0.124"
   },
   "schema": "bcs.release_artifacts/1.1",
-  "version": "1.0.123"
+  "version": "1.0.124"
 }
