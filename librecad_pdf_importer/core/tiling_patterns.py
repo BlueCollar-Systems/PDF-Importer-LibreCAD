@@ -1,6 +1,7 @@
 """Deliver opaque vector tiling patterns as editable, clipped paint contours."""
 
 import math
+from collections import defaultdict
 from dataclasses import dataclass, field
 
 import pathops
@@ -10,6 +11,8 @@ from ezdxf.path import Path as DxfPath
 mupdf = pymupdf.mupdf
 MAX_CELLS = 8192
 MAX_VERTICES = 500_000
+MAX_COVER_CHECKS = 250_000
+MAX_COVER_PATH_BYTES = 4096
 
 
 def _matrix(ctm):
@@ -74,22 +77,87 @@ class _Tile:
     step: tuple
     matrix: tuple
     clips: tuple
+    can_trim: bool = False
     paints: list = field(default_factory=list)
     end: int = 0
     error: str = ""
 
 
-class _Device(mupdf.FzDevice2):
-    """Record only pattern paints. Sequence numbers match the page drawing device."""
+class _Covers:
+    """Index actual page-space fills. Never use their bounds as cutting paths."""
 
-    def __init__(self):
+    def __init__(self, bounds):
+        self.size = max(bounds[2]-bounds[0], bounds[3]-bounds[1], 1) / 32
+        self.grid = defaultdict(list)
+        self.remaining = MAX_COVER_CHECKS
+
+    def buckets(self, bounds):
+        x0, y0, x1, y1 = (min(31, max(0, math.floor(v/self.size))) for v in bounds)
+        for x in range(x0, x1+1):
+            for y in range(y0, y1+1):
+                yield x, y
+
+    def record(self, seq, row, path, even_odd, ctm, clips):
+        # Only accept independently identified fills with ordinary path clips.
+        # Bound repeated walks of a shared clip as well as each fill itself.
+        if (row.get("type") not in ("f", "fs") or row.get("layer") != ""
+                or row.get("fill_opacity") != 1 or len(clips) > 8 or None in clips):
+            return
+        source = mupdf.FzPath(mupdf.ll_fz_keep_path(path))
+        size = mupdf.fz_packed_path_size(source)
+        size += sum(mupdf.fz_packed_path_size(clip[0]) for clip in clips)
+        if size > MAX_COVER_PATH_BYTES:
+            return
+        shape = _read_path(source, even_odd).transform(*_matrix(ctm))
+        shape = _clip(shape, clips)
+        bounds = shape.bounds
+        if not len(shape) or not all(map(math.isfinite, bounds)):
+            return
+        entry = (seq, bounds, shape)
+        for key in self.buckets(bounds):
+            if not self.remaining:
+                break
+            self.grid[key].append(entry)
+            self.remaining -= 1
+
+    def trim(self, visible, end):
+        # Bound even the degenerate case of many coincident fills. If the
+        # budget runs out, retain the remaining source ink and paint order.
+        if not self.grid or not self.remaining or not len(visible):
+            return visible
+        x0, y0, x1, y1 = visible.bounds
+        seen = set()
+        for key in self.buckets((x0, y0, x1, y1)):
+            for seq, (left, top, right, bottom), shape in reversed(self.grid.get(key, ())):
+                if seq < end:
+                    break  # All remaining paints in this bucket precede the tile.
+                if not self.remaining:
+                    return visible
+                self.remaining -= 1
+                if seq in seen or left >= x1 or right <= x0 or top >= y1 or bottom <= y0:
+                    continue
+                seen.add(seq)
+                visible = pathops.op(visible, shape, pathops.PathOp.DIFFERENCE)
+                if not len(visible):
+                    return visible
+        return visible
+
+
+class _Device(mupdf.FzDevice2):
+    """Record patterns and possible later covers on the same paint clock."""
+
+    def __init__(self, covers, rows):
         super().__init__()
+        self.covers = covers
+        self.rows = rows
+        self.layers = 0
         self.seq = 0
         self.tiles = []
         self.stack = []
         self.clips = []
         self.groups = []
-        for name in ("begin_tile", "end_tile", "fill_path", "stroke_path", "clip_path",
+        for name in ("begin_layer", "end_layer", "begin_tile", "end_tile",
+                     "fill_path", "stroke_path", "clip_path",
                      "pop_clip", "fill_text", "stroke_text", "ignore_text", "fill_image",
                      "fill_image_mask", "fill_shade", "clip_image_mask", "clip_text",
                      "clip_stroke_text", "clip_stroke_path", "begin_mask", "begin_group", "end_group"):
@@ -106,6 +174,12 @@ class _Device(mupdf.FzDevice2):
     def pop_clip(self, *args):
         self.clips.pop()
 
+    def begin_layer(self, *args):
+        self.layers += 1
+
+    def end_layer(self, *args):
+        self.layers -= 1
+
     def begin_group(self, ctx, area, colorspace, isolated, knockout, blend, alpha):
         self.groups.append(bool(knockout or blend or alpha != 1))
 
@@ -115,6 +189,7 @@ class _Device(mupdf.FzDevice2):
     def begin_tile(self, ctx, area, view, xstep, ystep, ctm, tile_id, doc_id):
         tile = _Tile(self.seq, _bounds(area), _bounds(view), (abs(xstep), abs(ystep)),
                      _matrix(ctm), tuple(self.clips))
+        tile.can_trim = not self.layers and not self.groups
         if self.stack:
             self.stack[0].error = "nested tiling pattern"
         else:
@@ -150,10 +225,17 @@ class _Device(mupdf.FzDevice2):
                 if stroke.linewidth <= 0 or stroke.start_cap != stroke.end_cap:
                     raise ValueError("unsupported pattern pen")
                 dash = [mupdf.floats_getitem(stroke.dash_list, i) for i in range(stroke.dash_len)]
+                # PDF repeats an odd dash array to alternate ink and gaps.
+                if len(dash) % 2:
+                    dash *= 2
                 shape.stroke(stroke.linewidth, pathops.LineCap(stroke.start_cap),
                              pathops.LineJoin(stroke.linejoin), stroke.miterlimit,
                              dash or None, stroke.dash_phase)
             shape = shape.transform(*_matrix(ctm))
+            if stroke is not None:
+                # Round joins and caps generate conics. Convert in page points
+                # before the first boolean operation, including cell clips.
+                shape.convertConicsToQuads(.02)
             shape = _clip(shape, self.clips[len(tile.clips):])
             rgb = tuple(pymupdf.jm_lineart_color(colorspace, color))
             if len(rgb) != 3:
@@ -168,6 +250,14 @@ class _Device(mupdf.FzDevice2):
             tile.error = str(error)
 
     def fill_path(self, ctx, path, even_odd, ctm, colorspace, color, alpha, params):
+        if (self.covers and self.covers.remaining and self.tiles and not self.stack
+                and not self.groups and not self.layers and alpha == 1 and params.op == 0
+                and mupdf.ll_fz_colorspace_is_device(colorspace)):
+            try:
+                self.covers.record(self.seq, self.rows.get(self.seq, {}), path,
+                                   even_odd, ctm, self.clips)
+            except (ValueError, TypeError, OverflowError, RuntimeError, pathops.PathOpsError):
+                pass  # Unproven cover. Keep the original paint stack.
         self.paint(path, even_odd, None, ctm, colorspace, color, alpha)
 
     def stroke_path(self, ctx, path, stroke, ctm, colorspace, color, alpha, params):
@@ -208,7 +298,7 @@ def _indices(low, high, start, end, step):
     return range(math.floor((low-end)/step)+1, math.ceil((high-start)/step))
 
 
-def _expand(tile, page_bounds, budget, layer):
+def _expand(tile, page_bounds, budget, layer, covers=None):
     if tile.error:
         raise ValueError(tile.error)
     if not tile.paints:
@@ -234,6 +324,8 @@ def _expand(tile, page_bounds, budget, layer):
             dx, dy = a*i*sx+c*j*sy, b*i*sx+d*j*sy
             for seq, rgb, shape in paints:
                 visible = _intersect(shape.transform(1, 0, 0, 1, dx, dy), boundary)
+                if covers and tile.can_trim and layer == "":
+                    visible = covers.trim(visible, tile.end)
                 rings = list(_rings(visible))
                 holes = any(clockwise for _, clockwise in rings)
                 for points, _ in rings:
@@ -271,17 +363,30 @@ def pattern_paints(page, rows):
     """Return cell sequence ranges to replace, visible paint rows, and individual losses."""
     if not isinstance(page, pymupdf.Page) or not _has_pattern(page):
         return [], [], []
-    device = _Device()
+    bounds = tuple(page.rect * page.derotation_matrix)
+    # A page knockout group need not produce a device begin_group event.
+    doc = page.parent
+    covers = None
+    if (doc.xref_get_key(page.xref, "Group")[0] == "null"
+            and doc.xref_get_key(doc.pdf_catalog(), "OCProperties")[0] == "null"):
+        covers = _Covers(bounds)
+    source = {row["seqno"]: row for row in rows if "seqno" in row}
+    device = _Device(covers, source)
     mupdf.fz_run_page(page.this, device, mupdf.FzMatrix(*page.derotation_matrix), mupdf.FzCookie())
     mupdf.fz_close_device(device)
-    source_layers = {row.get("seqno"): row.get("layer") for row in rows}
     ranges, expanded, issues = [], [], []
     budget = MAX_VERTICES
-    bounds = tuple(page.rect * page.derotation_matrix)
     for tile in device.tiles:
         ranges.append(range(tile.start, tile.end))
         try:
-            paints, used = _expand(tile, bounds, budget, source_layers.get(tile.start))
+            layer = source.get(tile.start, {}).get("layer")
+            try:
+                paints, used = _expand(tile, bounds, budget, layer, covers)
+            except (ValueError, OverflowError, RuntimeError, pathops.PathOpsError):
+                # A failed difference or extra vertices must never cost a tile.
+                if not covers or not covers.grid:
+                    raise
+                paints, used = _expand(tile, bounds, budget, layer)
             expanded.extend(paints)
             budget -= used
         except (ValueError, OverflowError, RuntimeError, pathops.PathOpsError) as error:
