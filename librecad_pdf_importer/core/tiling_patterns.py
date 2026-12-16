@@ -251,11 +251,15 @@ class _Device(mupdf.FzDevice2):
 
     def fill_path(self, ctx, path, even_odd, ctm, colorspace, color, alpha, params):
         if (self.covers and self.covers.remaining and self.tiles and not self.stack
-                and not self.groups and not self.layers and alpha == 1 and params.op == 0
-                and mupdf.ll_fz_colorspace_is_device(colorspace)):
+                and not self.groups and not self.layers and alpha == 1 and params.op == 0):
             try:
-                self.covers.record(self.seq, self.rows.get(self.seq, {}), path,
-                                   even_odd, ctm, self.clips)
+                # CalRGB and ICC RGB can cover ink just like DeviceRGB. Keep
+                # spot colors and other unverified spaces in paint order.
+                is_rgb = getattr(mupdf, "ll_fz_colorspace_is_rgb", None)
+                if (mupdf.ll_fz_colorspace_is_device(colorspace)
+                        or (is_rgb is not None and is_rgb(colorspace))):
+                    self.covers.record(self.seq, self.rows.get(self.seq, {}), path,
+                                       even_odd, ctm, self.clips)
             except (ValueError, TypeError, OverflowError, RuntimeError, pathops.PathOpsError):
                 pass  # Unproven cover. Keep the original paint stack.
         self.paint(path, even_odd, None, ctm, colorspace, color, alpha)

@@ -135,7 +135,8 @@ def test_arc_candidate_stays_below_later_white_knockout_and_centerline(tmp_path)
     assert entities[1].dxf.true_color == 0xfefefe
 
 
-def _label_dxf(tmp_path, cover, *, state="", earlier=False, group=False, layer=False):
+def _label_dxf(tmp_path, cover, *, state="", earlier=False, group=False, layer=False,
+               calibrated=False):
     source = tmp_path / "label.pdf"
     with pymupdf.open() as doc:
         page = doc.new_page(width=100, height=80)
@@ -153,6 +154,12 @@ def _label_dxf(tmp_path, cover, *, state="", earlier=False, group=False, layer=F
             /ExtGState << /GS << {state} >> >> >>""")
         pattern = b"q /Pattern cs /P scn 10 10 60 50 re f Q "
         label = b"q /GS gs 1 g " + cover + b" Q "
+        if calibrated:
+            doc.xref_set_key(page.xref, "Resources/ColorSpace", """<< /C [/CalRGB <<
+                /WhitePoint [0.9505 1 1.089] /Gamma [2.2 2.2 2.2]
+                /Matrix [0.4124 0.2126 0.0193 0.3576 0.7152 0.1192 0.1805 0.0722 0.9505]
+                >>] >>""")
+            label = b"q /GS gs /C cs 1 1 1 sc " + cover + b" Q "
         if layer:
             oc = doc.add_ocg("Labels")
             doc.xref_set_key(page.xref, "Resources/Properties", f"<< /Label {oc} 0 R >>")
@@ -187,6 +194,14 @@ def test_label_removes_only_covered_ink_even_if_cad_reorders_faces(tmp_path):
     for face in black:
         xs, ys = zip(*face, strict=True)
         assert max(xs) <= 20 or min(xs) >= 50 or max(ys) <= 22.0001 or min(ys) >= 41.9999
+
+
+@pytest.mark.parametrize(("state", "remaining"), [
+    ("", 576), ("/ca .5", 720), ("/op true /OPM 1", 720),
+])
+def test_calibrated_rgb_label_only_trims_when_opaque(tmp_path, state, remaining):
+    hatches = _label_dxf(tmp_path, b"20 22 30 20 re f", calibrated=True, state=state)
+    assert sum(map(area, _black_faces(hatches))) == pytest.approx(remaining)
 
 
 @pytest.mark.parametrize("cover", [
