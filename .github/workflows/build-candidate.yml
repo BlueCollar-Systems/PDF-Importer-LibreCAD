@@ -1,7 +1,9 @@
 name: build-candidate
 
 # Native acceptance needs a real Windows package before any release is approved.
-# This workflow only builds artifacts. It cannot create tags, releases or deploy.
+# This workflow only builds native-test packages. It cannot create tags,
+# releases, or deploys, and it does not provide the auto-release.yml
+# attestation identity required by scripts/verify_release_artifacts.py --accept.
 on:
   workflow_dispatch:
   pull_request:

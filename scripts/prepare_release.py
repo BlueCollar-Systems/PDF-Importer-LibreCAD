@@ -20,10 +20,16 @@ USAGE
     python scripts/prepare_release.py --check    # verify they agree
     python scripts/prepare_release.py --current  # print the current version
 
-Then commit and push for CI. Build the exact candidate with the build-candidate
-workflow, complete its source/asset/native acceptance gates, and explicitly
-dispatch auto-release after all current work is complete. Ordinary pushes do
-not publish. The release workflow skips a version whose tag already exists.
+Then commit and push for CI. Use build-candidate.yml for pre-merge native
+testing only; it does not provide the auto-release.yml attestation identity
+required for release acceptance. To accept a release, dispatch auto-release.yml
+with publish_release=false, recover its retained failed-release-candidate ZIPs
+and dist/release-candidate-provenance.json without rebuilding over them,
+complete smoke and independent native LibreCAD verification on those exact
+bytes, run scripts/verify_release_artifacts.py --accept, and only then
+explicitly dispatch auto-release.yml with publish_release=true after all
+current work is complete. Ordinary pushes do not publish. The release workflow
+skips a version whose tag already exists.
 """
 from __future__ import annotations
 
