@@ -79,6 +79,7 @@ def test_scale_notes(text, factor):
     ("EL.21'-4\"", 256), ("EL.9'-7\"3/8", 115.375), ("PL .5' LG", 6),
     ("X 0'-5 34/ X 2'-1 12/", 5.75), ("STD X 0'-4 38/ 77z123", 4.375), ("3'-858/", None),
     ("4'-21116", None), ("12.25'", 147), ("10-ft 6 in LG", 126),
+    ("X 0'-5 716", None), ("9'-8 1316", None), ("7 2 ' 0 \"", None), ("1/2\"=3'-0\" 3/8\"=2'-0\"", 36),
 ])
 def test_lengths_as_pdf_text_prints_them(text, inches):
     assert _feet_inches_to_inches(text) == (None if inches is None else pytest.approx(inches))
@@ -88,6 +89,11 @@ def test_run_together_fractions_and_scales_are_no_dimension():
     for text in ("31/2", "5'-0516", "3/4\" = 1'-0\""):
         assert parse(text).value is None, text
     assert parse("3/4\" CAP PLATE").value == pytest.approx(19.05)
+
+
+@pytest.mark.parametrize("text", ["2. IN ALL ROOMS", '4. "NOTE" BELOW', "50 IN ACCORDANCE WITH"])
+def test_the_word_in_is_no_inch_mark(text):
+    assert parse(text).value is None
 
 
 def test_a_part_row_stays_when_its_length_cannot_be_read():

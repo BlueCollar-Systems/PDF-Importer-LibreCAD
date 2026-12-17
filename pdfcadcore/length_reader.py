@@ -255,8 +255,10 @@ _FIND_FEET = re.compile(
     rf"{_START}(?:[0-9]+(?:\s+|-)[0-9]+\s*/\s*[0-9]+|[0-9]+\s*/\s*[0-9]+|[0-9]+(?:[.,][0-9]+)*|{_POINT})"
     rf"\s*(?:'(?!')|-?{_FEET_WORD}\.?)"
     rf"(?:(?:\s*[-,&]\s*|\s+and\s+|\s+y\s+|\s*){_NUMBER}(?:\s*(?:\"|''|{_INCH_WORD}\.?))?"
-    rf"(?:\s*-?\s*[0-9]+/[0-9]+\s*(?:\"|''|{_INCH_WORD}\.?)|(?<=\")[0-9]+/[0-9]+(?![0-9/]))?)?", re.I)
-_FIND_INCHES = re.compile(rf"{_START}(?<![0-9]-)(?!\.(?<=[A-WYZa-wyz]\.)){_NUMBER}\s*(?:\"|''|{_INCH_WORD}\.?)", re.I)
+    rf"(?:\s*-?\s*[0-9]+/[0-9]+\s*(?:\"|''|{_INCH_WORD}\.?)(?!\s*=)|(?<=\")[0-9]+/[0-9]+(?![0-9/]))?)?", re.I)
+# Not GRADE 50 IN ACCORDANCE, and not the list number of 4. "TYPICAL".
+_INCH_NOTE = r"(?:(?<!\.\s)\"|''|(?!in\s+[a-z]){_INCH_WORD}\.?)".replace("{_INCH_WORD}", _INCH_WORD)
+_FIND_INCHES = re.compile(rf"{_START}(?<![0-9]-)(?!\.(?<=[A-WYZa-wyz]\.)){_NUMBER}\s*{_INCH_NOTE}", re.I)
 _FIND_METRIC = re.compile(
     rf"{_START}(?:[0-9]+\s*m\s*[0-9]+(?:\.[0-9]+)?\s*(?:mm|cm)|(?:[0-9][0-9.,]*|{_POINT})\s*(?:mm|cm|m))\b",
     re.I)
@@ -267,15 +269,30 @@ def _slash_last(m: "re.Match[str]") -> str:
     return f"{top}/{bottom}" if top % 2 and top < bottom else m.group(0)
 
 
+# 0'-3 916 was 3 9/16: the fraction lost its slash. 10'-6 132 could also be a weight.
+_LOST_SLASH = re.compile(r" ([0-9]{1,2})(16|32|64)(?![0-9])")
+
+
+def _part_of_a_number(plain: str, m: "re.Match[str]") -> bool:
+    """True when the drawing text around a match shows that the match is not the whole."""
+    found, before, after = m.group(0), plain[:m.start()], plain[m.end():]
+    # In 0'-4 38/ 77z123 the second number is the next mark, not the bottom of the fraction.
+    if re.search(r"[0-9]/ [0-9]+\Z", found) and after[:1].isalpha():
+        return True
+    # 4 8 ' is 48 ft, printed letter by letter
+    if re.match(r"[0-9] '", found) and re.search(r"(?<![0-9])[0-9] \Z", before):
+        return True
+    if not found[-1:].isdigit():
+        return False
+    lost = None if re.search(r"/[0-9]+\Z", found) else _LOST_SLASH.match(after)
+    return bool(re.match(r" ?/", after)) or bool(
+        lost and int(lost.group(1)) % 2 and int(lost.group(1)) < int(lost.group(2)))
+
+
 def _find(pattern: "re.Pattern[str]", text: Optional[str], at_start: bool) -> Optional[float]:
     plain = _SLASH_LAST.sub(_slash_last, plain_marks(text or ""))
     m = pattern.match(plain) if at_start else pattern.search(plain)
-    if not m:
-        return None
-    # In 0'-4 38/ 77z123 the second number is the next mark, not the bottom of the fraction.
-    if re.search(r"[0-9]/ [0-9]+\Z", m.group(0)) and plain[m.end():m.end() + 1].isalpha():
-        return None
-    if re.match(r"[0-9] ?/", plain[m.end() - 1:]):
+    if not m or _part_of_a_number(plain, m):
         return None
     return read_length(m.group(0).rstrip(" ,."), shorthand=False).inches
 
