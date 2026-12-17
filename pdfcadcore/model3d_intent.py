@@ -26,6 +26,8 @@ import re
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, Iterable, List, Optional
 
+from .length_reader import find_feet_inches, plain_marks, read_bare
+
 __all__ = [
     "PlateCandidate",
     "MemberCandidate",
@@ -37,26 +39,12 @@ __all__ = [
 # ---------------------------------------------------------------------------
 # fraction / dimension text helpers
 
-_FRACTION = r"(?:\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?)"
+_FRACTION = r"(?:\d+(?:\s+|-)\d+/\d+|\d+/\d+|\d+(?:\.\d+)?)"
 
 
 def parse_fraction_inches(token: str) -> Optional[float]:
-    """'3/8' -> 0.375, '6 7/8' -> 6.875, '1.25' -> 1.25 (inches)."""
-    s = (token or "").strip().strip('"').strip()
-    if not s:
-        return None
-    m = re.fullmatch(r"(\d+)\s+(\d+)/(\d+)", s)
-    if m:
-        whole, num, den = (int(g) for g in m.groups())
-        return whole + num / den if den else None
-    m = re.fullmatch(r"(\d+)/(\d+)", s)
-    if m:
-        num, den = (int(g) for g in m.groups())
-        return num / den if den else None
-    m = re.fullmatch(r"\d+(?:\.\d+)?", s)
-    if m:
-        return float(s)
-    return None
+    """'3/8' -> 0.375, '6 7/8' or '6-7/8' -> 6.875, '1.25' -> 1.25 (inches)."""
+    return read_bare((token or "").strip().strip('"').strip()).inches
 
 
 # ---------------------------------------------------------------------------
@@ -124,20 +112,11 @@ _MEMBER_RE = re.compile(
     r"|\b(PIPE)\s?(\d{1,2})\s?(STD|XS|XXS)\b",
 )
 
-# 11'-6 1/2" style lengths (BOM LENGTH column)
-_FEET_INCH_RE = re.compile(
-    r"(\d+)'\s*-?\s*(\d+(?:\s+\d+/\d+|/\d+)?(?:\.\d+)?)?\s*\"?")
-
 _MARK_RE = re.compile(r"\b([a-z]{1,2}\d{3,5}(?:[A-Z]{1,3}\d{0,3})?)\b")
 
 
 def _feet_inches_to_inches(text: str) -> Optional[float]:
-    m = _FEET_INCH_RE.search(text or "")
-    if not m:
-        return None
-    feet = int(m.group(1))
-    inches = parse_fraction_inches(m.group(2) or "0") or 0.0
-    return feet * 12.0 + inches
+    return find_feet_inches(text)
 
 
 def _member_from_match(m: "re.Match[str]") -> Optional[MemberCandidate]:
@@ -176,6 +155,7 @@ def analyze_model3d_intent(
         if not isinstance(text, str) or not text.strip():
             continue
 
+        text = plain_marks(text)
         mark_m = _MARK_RE.search(text)
         mark = mark_m.group(1) if mark_m else None
         length_in = _feet_inches_to_inches(text)

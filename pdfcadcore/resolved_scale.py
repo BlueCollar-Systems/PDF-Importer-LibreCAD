@@ -7,6 +7,7 @@ import re
 from typing import Optional
 
 from .dimension_parser import parse as parse_dimension
+from .length_reader import plain_marks, read_bare, read_length
 from .primitives import PageData, ResolvedScale
 
 MM_PER_INCH = 25.4
@@ -64,37 +65,17 @@ def _without_temporal_context(raw: str) -> str:
 
 
 def _parse_arch_inches(token: str) -> Optional[float]:
-    if not token:
-        return None
-    s = token.strip().rstrip('"\'\u2032\u2033')
-    m = re.match(r"(\d+)\s*[- ]\s*(\d+)\s*/\s*(\d+)$", s)
-    if m and int(m.group(3)) != 0:
-        return float(m.group(1)) + float(m.group(2)) / float(m.group(3))
-    m = re.match(r"(\d+)\s*/\s*(\d+)$", s)
-    if m and int(m.group(2)) != 0:
-        return float(m.group(1)) / float(m.group(2))
-    m = re.match(r"(\d+(?:\.\d+)?)$", s)
-    if m:
-        return float(m.group(1))
-    return None
+    """Inches on paper: 1/4, 1-1/2 or 1 1/2, with or without the mark."""
+    return read_bare((token or "").strip().rstrip('"\'\u2032\u2033')).inches
 
 
 def _parse_feet_inches_token(token: str) -> Optional[float]:
-    if not token:
-        return None
-    s = token.strip().upper().rstrip('"\'')
-    m = re.match(
-        r"(\d+(?:\.\d+)?)\s*(?:'|\u2032|FT|FEET)?\s*[-\u2013]?\s*"
-        r"(\d+(?:\.\d+)?)?\s*(?:(\d+)\s*/\s*(\d+))?\s*(?:\"|\u2033|IN|INCH|INCHES)?\s*$",
-        s,
-    )
-    if m:
-        feet = float(m.group(1))
-        inches = float(m.group(2)) if m.group(2) else 0.0
-        if m.group(3) and m.group(4) and int(m.group(4)) != 0:
-            inches += float(m.group(3)) / float(m.group(4))
-        return feet * 12.0 + inches
-    return _parse_arch_inches(s)
+    """The real side of a scale in inches. With no mark it is feet (1"=10)."""
+    reading = read_length(token)
+    if reading.ok:
+        return reading.inches
+    feet = read_bare(token).inches
+    return None if feet is None else feet * 12.0
 
 
 def _factor_from_arch_match(raw: str) -> Optional[tuple[float, float]]:
@@ -151,7 +132,7 @@ def resolve_page_scale(page_data: PageData) -> ResolvedScale:
         raw = (txt.text or "").strip()
         if not raw:
             continue
-        scale_text = _without_temporal_context(raw)
+        scale_text = _without_temporal_context(plain_marks(raw))
         if not scale_text:
             continue
         normalized = scale_text.upper()

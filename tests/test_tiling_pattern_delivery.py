@@ -3,6 +3,7 @@
 import ezdxf
 import pymupdf
 import pytest
+from ezdxf.math import area
 
 from librecad_pdf_importer.core.document import ExtractionOptions, extract_document
 from librecad_pdf_importer.core import tiling_patterns
@@ -132,3 +133,154 @@ def test_arc_candidate_stays_below_later_white_knockout_and_centerline(tmp_path)
     entities = list(ezdxf.readfile(output).modelspace().entities_in_redraw_order())
     assert [e.dxftype() for e in entities] == ["HATCH", "HATCH", "LINE"]
     assert entities[1].dxf.true_color == 0xfefefe
+
+
+def _label_dxf(tmp_path, cover, *, state="", earlier=False, group=False, layer=False,
+               calibrated=False):
+    source = tmp_path / "label.pdf"
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=100, height=80)
+        cell = doc.get_new_xref()
+        doc.update_object(cell, """<< /Type /Pattern /PatternType 1 /PaintType 1
+            /TilingType 1 /BBox [0 0 8 8] /XStep 10 /YStep 10 /Resources << >> >>""")
+        doc.update_stream(cell, b"1 0 3 8 re W n 0 g 0 0 8 8 re f")
+        if state == "mask":
+            mask = doc.get_new_xref()
+            doc.update_object(mask, """<< /Type /XObject /Subtype /Form /BBox [0 0 100 80]
+                /Group << /S /Transparency /CS /DeviceGray >> /Resources << >> >>""")
+            doc.update_stream(mask, b"0.5 g 0 0 100 80 re f")
+            state = f"/SMask << /S /Luminosity /G {mask} 0 R >>"
+        doc.xref_set_key(page.xref, "Resources", f"""<< /Pattern << /P {cell} 0 R >>
+            /ExtGState << /GS << {state} >> >> >>""")
+        pattern = b"q /Pattern cs /P scn 10 10 60 50 re f Q "
+        label = b"q /GS gs 1 g " + cover + b" Q "
+        if calibrated:
+            doc.xref_set_key(page.xref, "Resources/ColorSpace", """<< /C [/CalRGB <<
+                /WhitePoint [0.9505 1 1.089] /Gamma [2.2 2.2 2.2]
+                /Matrix [0.4124 0.2126 0.0193 0.3576 0.7152 0.1192 0.1805 0.0722 0.9505]
+                >>] >>""")
+            label = b"q /GS gs /C cs 1 1 1 sc " + cover + b" Q "
+        if layer:
+            oc = doc.add_ocg("Labels")
+            doc.xref_set_key(page.xref, "Resources/Properties", f"<< /Label {oc} 0 R >>")
+            label = b"/OC /Label BDC " + label + b"EMC "
+        if group:
+            doc.xref_set_key(page.xref, "Group", "<< /S /Transparency /K true >>")
+        stream = doc.get_new_xref()
+        doc.update_object(stream, "<< >>")
+        doc.update_stream(stream, label + pattern if earlier else pattern + label)
+        page.set_contents(stream)
+        doc.save(source)
+    output = tmp_path / "label.dxf"
+    with extract_document(str(source), ExtractionOptions(import_mode="vector")) as extraction:
+        export_to_dxf(extraction, str(output), DxfExportOptions())
+    saved = ezdxf.readfile(output)
+    assert not saved.audit().errors
+    assert not saved.modelspace().query("IMAGE")
+    return list(saved.modelspace().query("HATCH"))
+
+
+def _black_faces(hatches):
+    return [[(x * 72 / 25.4, y * 72 / 25.4) for x, y, _ in hatch.paths[0].vertices]
+            for hatch in hatches if hatch.dxf.true_color == 0x010101]
+
+
+def test_label_removes_only_covered_ink_even_if_cad_reorders_faces(tmp_path):
+    faces = _label_dxf(tmp_path, b"20 22 30 20 re f")
+    assert sum(h.dxf.true_color == 0xfefefe for h in faces) == 1
+    black = _black_faces(faces)
+    # Six columns of five 3x8 stripes. Each covered column loses 6+8+2 pt.
+    assert sum(map(area, black)) == pytest.approx(720 - 144)
+    for face in black:
+        xs, ys = zip(*face, strict=True)
+        assert max(xs) <= 20 or min(xs) >= 50 or max(ys) <= 22.0001 or min(ys) >= 41.9999
+
+
+@pytest.mark.parametrize(("state", "remaining"), [
+    ("", 576), ("/ca .5", 720), ("/op true /OPM 1", 720),
+])
+def test_calibrated_rgb_label_only_trims_when_opaque(tmp_path, state, remaining):
+    hatches = _label_dxf(tmp_path, b"20 22 30 20 re f", calibrated=True, state=state)
+    assert sum(map(area, _black_faces(hatches))) == pytest.approx(remaining)
+
+
+@pytest.mark.parametrize("cover", [
+    b"20 20 10 20 re 40 20 10 20 re f",
+    b"20 20 30 20 re 30 20 10 20 re f*",
+    b"20 20 30 20 re 30 20 10 20 re W* n 0 0 100 80 re f",
+])
+def test_cover_gaps_and_clip_holes_preserve_middle_stripes(tmp_path, cover):
+    black = _black_faces(_label_dxf(tmp_path, cover))
+    assert sum(map(area, black)) == pytest.approx(720 - 96)
+    assert sum(area(face) for face in black if 30 < face[0][0] < 40) == pytest.approx(120)
+
+
+@pytest.mark.parametrize("options", [
+    {"earlier": True}, {"state": "/ca .5"}, {"state": "/op true /OPM 1"},
+    {"state": "/BM /Multiply"}, {"state": "mask"}, {"layer": True}, {"group": True},
+])
+def test_unproven_cover_leaves_editable_pattern_intact(tmp_path, options):
+    black = _black_faces(_label_dxf(tmp_path, b"20 20 30 20 re f", **options))
+    assert len(black) == 30
+    assert sum(map(area, black)) == pytest.approx(720)
+
+
+@pytest.mark.parametrize("failure", ["budget", "difference"])
+def test_trim_limits_never_drop_the_underlying_pattern(tmp_path, monkeypatch, failure):
+    if failure == "budget":
+        monkeypatch.setattr(tiling_patterns, "MAX_COVER_CHECKS", 1)
+    else:
+        original = tiling_patterns.pathops.op
+
+        def fail_difference(first, second, operation):
+            if operation == tiling_patterns.pathops.PathOp.DIFFERENCE:
+                raise RuntimeError("synthetic difference failure")
+            return original(first, second, operation)
+
+        monkeypatch.setattr(tiling_patterns.pathops, "op", fail_difference)
+    black = _black_faces(_label_dxf(tmp_path, b"20 20 30 20 re f"))
+    assert sum(map(area, black)) == pytest.approx(720)
+
+
+@pytest.mark.parametrize("stroke", [
+    b"1 J 1 j 2 2 m 10 2 l 10 10 l S",
+    b"1 J 6 6 m 6 6 l S",
+    b"1 J [0 4] 0 d 2 6 m 10 6 l S",
+    b"[3] 0 d 1 6 m 11 6 l S",
+])
+def test_pattern_round_dots_and_odd_dash_periods(tmp_path, stroke):
+    # Compare native saved HATCH ink, including the white spaces between dots,
+    # to a high-resolution rendering of the actual PDF operators.
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFilter
+
+    source, output = tmp_path / "dots.pdf", tmp_path / "dots.dxf"
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=48, height=48)
+        cell = doc.get_new_xref()
+        doc.update_object(cell, '''<< /Type /Pattern /PatternType 1 /PaintType 1
+            /TilingType 1 /BBox [0 0 12 12] /XStep 12 /YStep 12 /Resources << >> >>''')
+        doc.update_stream(cell, b"0 G 2 w " + stroke)
+        doc.xref_set_key(page.xref, "Resources", f"<< /Pattern << /P {cell} 0 R >> >>")
+        paint = doc.get_new_xref()
+        doc.update_object(paint, "<<>>")
+        doc.update_stream(paint, b"/Pattern cs /P scn 0 0 48 48 re f")
+        page.set_contents(paint)
+        doc.save(source)
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(8, 8), colorspace=pymupdf.csGRAY)
+        ink = pix.pil_image().point(lambda value: 255 if value < 128 else 0)
+    with extract_document(str(source), ExtractionOptions(import_mode="vector")) as extraction:
+        assert not extraction.pages[0].clip_fill_issues
+        export_to_dxf(extraction, str(output), DxfExportOptions())
+    model = ezdxf.readfile(output).modelspace()
+    assert not model.query("IMAGE")
+    native = Image.new("1", ink.size)
+    draw = ImageDraw.Draw(native)
+    scale = 8 * 72 / 25.4
+    for hatch in model.query("HATCH"):
+        for loop in hatch.paths:
+            draw.polygon([(x * scale, native.height-y * scale) for x, y, _ in loop.vertices], fill=1)
+    inside = np.asarray(ink.filter(ImageFilter.MinFilter(5))) > 0
+    outside = np.asarray(ink.filter(ImageFilter.MaxFilter(5))) == 0
+    assert inside.any() and np.asarray(native)[inside].all()
+    assert not np.asarray(native)[outside].any()
