@@ -257,7 +257,7 @@ _FIND_FEET = re.compile(
     rf"(?:(?:\s*[-,&]\s*|\s+and\s+|\s+y\s+|\s*){_NUMBER}(?:\s*(?:\"|''|{_INCH_WORD}\.?))?"
     rf"(?:\s*-?\s*[0-9]+/[0-9]+\s*(?:\"|''|{_INCH_WORD}\.?)(?!\s*=)|(?<=\")[0-9]+/[0-9]+(?![0-9/]))?)?", re.I)
 # Not GRADE 50 IN ACCORDANCE, and not the list number of 4. "TYPICAL".
-_INCH_NOTE = r"(?:(?<!\.\s)\"|''|(?!in\s+[a-z]){_INCH_WORD}\.?)".replace("{_INCH_WORD}", _INCH_WORD)
+_INCH_NOTE = r"(?:(?<!\.\s)\"|''|(?!in\s+(?!(?:x|lg|long|wide|deep|high|o\.?c|typ|min|max)\b)[a-z]){_INCH_WORD}\.?)".replace("{_INCH_WORD}", _INCH_WORD)
 _FIND_INCHES = re.compile(rf"{_START}(?<![0-9]-)(?!\.(?<=[A-WYZa-wyz]\.)){_NUMBER}\s*{_INCH_NOTE}", re.I)
 _FIND_METRIC = re.compile(
     rf"{_START}(?:[0-9]+\s*m\s*[0-9]+(?:\.[0-9]+)?\s*(?:mm|cm)|(?:[0-9][0-9.,]*|{_POINT})\s*(?:mm|cm|m))\b",

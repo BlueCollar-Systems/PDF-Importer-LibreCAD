@@ -96,6 +96,11 @@ def test_the_word_in_is_no_inch_mark(text):
     assert parse(text).value is None
 
 
+@pytest.mark.parametrize("text", ["6 in x 4 in", "6 IN LG", "6 IN O.C."])
+def test_in_before_a_size_word_is_an_inch_mark(text):
+    assert parse(text).value == pytest.approx(6 * 25.4)
+
+
 def test_a_part_row_stays_when_its_length_cannot_be_read():
     rows = _extract_sequence_rows([(t, 1) for t in ("m101", "2", "W8X31", "3'-858/")])
     assert [(r["piece_mark"], r["length_in"], r["length_text"]) for r in rows] == [("m101", None, "3'-858/")]
