@@ -10,13 +10,12 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
 from .model3d_intent import (
-    _FEET_INCH_RE,
     _MARK_RE,
     _MEMBER_RE,
     _PLATE_RE,
     _member_from_match,
-    parse_fraction_inches,
 )
+from .length_reader import find_feet_inches, has_feet
 
 SCHEMA = "bcs.parts_bootstrap/1.0"
 
@@ -61,16 +60,12 @@ def _sha256_file(path: str) -> str:
 
 
 def _feet_inches_to_inches(text: str) -> Optional[float]:
-    m = _FEET_INCH_RE.search(text or "")
-    if not m:
-        return None
-    feet = int(m.group(1))
-    inches = parse_fraction_inches(m.group(2) or "0") or 0.0
-    return feet * 12.0 + inches
+    return find_feet_inches(text)
 
 
 def _is_length_line(text: str) -> bool:
-    return _feet_inches_to_inches(text) is not None
+    # A length that cannot be read still belongs to its row
+    return has_feet(text)
 
 
 def _is_header_line(text: str) -> bool:
@@ -166,13 +161,14 @@ def _extract_sequence_rows(items: List[tuple[str, Optional[int]]]) -> List[Dict[
             cursor += 1
 
         profile = _profile_hint_from_text(description) or description
+        length_in = _feet_inches_to_inches(length_text)
         row: Dict[str, Any] = {
             "piece_mark": mark,
             "quantity": int(qty),
             "description": description,
             "profile_hint": profile,
             "kind": _part_kind(profile),
-            "length_in": round(_feet_inches_to_inches(length_text) or 0.0, 4),
+            "length_in": None if length_in is None else round(length_in, 4),
             "length_text": length_text,
             "source": {
                 "page": page or 1,

@@ -3,6 +3,7 @@
 # BlueCollar Systems — BUILT. NOT BOUGHT.
 from __future__ import annotations
 import re
+from .length_reader import find_inches, find_metric, plain_marks, read_bare, read_length
 from .primitives import ParsedDimension
 
 MM_PER_INCH = 25.4
@@ -35,30 +36,27 @@ def parse(text: str) -> ParsedDimension:
             result.units, result.confidence = "mm", 0.95
             return result
 
-    # Feet-inches
-    m = re.match(r"(\d+(?:\.\d+)?)\s*['\u2032]\s*[-\u2013]?\s*(\d+(?:\.\d+)?)?\s*(?:(\d+)\s*/\s*(\d+))?\s*[\"\u2033]?\s*$", s)
-    if m:
-        ft = float(m.group(1))
-        inc = float(m.group(2)) if m.group(2) else 0
-        if m.group(3) and m.group(4) and int(m.group(4)) != 0:
-            inc += float(m.group(3)) / float(m.group(4))
-        result.kind, result.value = "linear", (ft * 12 + inc) * MM_PER_INCH
+    # The whole text is one length: 10'-6 1/2", 10ft-6in, 3,200 mm
+    whole = read_length(s, shorthand=False).inches
+    if whole is not None:
+        # 4-13/16 is four holes, but 4-13/16" is one length
+        result.quantity = None
+        result.kind, result.value = "linear", whole * MM_PER_INCH
         result.units, result.confidence = "mm", 0.95
         return result
 
-    # Metric explicit
-    m = re.search(r'(\d+(?:\.\d+)?)\s*(MM|CM|M)\b', s, re.I)
-    if m:
-        v = float(m.group(1))
-        u = m.group(2).upper()
-        if u == "CM": v *= 10
-        elif u == "M": v *= 1000
-        result.kind, result.value = "linear", v
+    # One length inside a note. A part of a number is never read as the whole.
+    v = find_metric(s)
+    if v is not None:
+        result.kind, result.value = "linear", v * MM_PER_INCH
         result.units, result.confidence = "mm", 0.90
         return result
 
-    # Imperial fraction/decimal with inch mark
-    v = _parse_imperial(s)
+    # Inches: a fraction with no mark, or an inch mark at the start of a note
+    v = read_bare(s).inches if "/" in s and not qty else None
+    # 3/4" = 1'-0" is a scale, not a length
+    if v is None and not re.search(r"=\s*[0-9]", s):
+        v = find_inches(s, at_start=True)
     if v is not None:
         result.kind, result.value = "linear", v * MM_PER_INCH
         result.units, result.confidence = "mm", 0.85
@@ -77,10 +75,7 @@ def parse(text: str) -> ParsedDimension:
 
 
 def _normalize(t):
-    t = t.replace('\u2018',"'").replace('\u2019',"'").replace('\u201C','"').replace('\u201D','"')
-    t = t.replace('\u2013','-').replace('\u2014','-').replace('\u2044','/')
-    t = re.sub(r'DIA\.?', 'DIA', t, flags=re.I)
-    return re.sub(r'\s+', ' ', t).strip()
+    return re.sub(r'DIA\.?', 'DIA', plain_marks(t), flags=re.I)
 
 
 def _extract_qty(s):
@@ -89,22 +84,7 @@ def _extract_qty(s):
 
 
 def _parse_token(s):
-    if not s: return None
-    s = s.strip().rstrip('"\'')
-    m = re.match(r'(\d+)\s+(\d+)\s*/\s*(\d+)$', s)
-    if m and int(m.group(3)) != 0: return float(m.group(1)) + float(m.group(2))/float(m.group(3))
-    m = re.match(r'(\d+)\s*/\s*(\d+)$', s)
-    if m and int(m.group(2)) != 0: return float(m.group(1))/float(m.group(2))
-    m = re.match(r'(\d+(?:\.\d+)?)$', s)
-    if m: return float(m.group(1))
-    return None
-
-
-def _parse_imperial(s):
-    m = re.match(r'\s*(\d+)\s+(\d+)\s*/\s*(\d+)\s*["\u2033]?', s)
-    if m and int(m.group(3)) != 0: return float(m.group(1)) + float(m.group(2))/float(m.group(3))
-    m = re.match(r'\s*(\d+)\s*/\s*(\d+)\s*["\u2033]?\s*$', s)
-    if m and int(m.group(2)) != 0: return float(m.group(1))/float(m.group(2))
-    m = re.match(r'\s*(\d+(?:\.\d+)?)\s*["\u2033]', s)
-    if m: return float(m.group(1))
-    return None
+    """Inches from 13/16, 1 1/4 or 13/16". A number with no unit is inches."""
+    s = (s or "").strip()
+    whole = read_length(s, shorthand=False).inches
+    return whole if whole is not None else read_bare(s.rstrip('"\'')).inches
